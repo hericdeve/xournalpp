@@ -6,7 +6,9 @@
 #include <vector>   // for vector
 
 #include "util/StringUtils.h"   // for StringUtils
+#include "util/Util.h"          // for PRECISION_FORMAT_STRING
 #include "util/serdesstream.h"  // for serdes_stream
+#include <glib.h>
 
 using std::string;
 
@@ -64,4 +66,33 @@ auto BackgroundConfig::loadValueHex(const string& key, uint32_t& value) const ->
     }
 
     return false;
+}
+
+void BackgroundConfig::setValue(const string& key, const string& value) {
+    data[key] = value;
+}
+
+void BackgroundConfig::setValue(const string& key, double value) {
+    gchar buf[G_ASCII_DTOSTR_BUF_SIZE] = {0};
+    g_ascii_formatd(buf, G_ASCII_DTOSTR_BUF_SIZE, Util::PRECISION_FORMAT_STRING, value);
+    data[key] = buf;
+}
+
+void BackgroundConfig::removeValue(const string& key) {
+    data.erase(key);
+}
+
+auto BackgroundConfig::toString() const -> string {
+    string result;
+    bool first = true;
+    for (const auto& [k, v]: data) {
+        if (!first) {
+            result += ",";
+        }
+        first = false;
+        result += k;
+        result += "=";
+        result += v;
+    }
+    return result;
 }

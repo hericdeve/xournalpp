@@ -19,6 +19,11 @@ namespace {
 size_t findIndex(PageTypeHandler* types, const std::optional<PageType>& pt) {
     auto find_index_of = [](const std::vector<std::unique_ptr<PageTypeInfo>>& types, const PageType& pt) {
         auto it = std::find_if(types.begin(), types.end(), [&pt](const auto& info) { return info->page == pt; });
+        if (it == types.end()) {
+            // Fall back to matching by format if exact match (format + config) fails
+            it = std::find_if(types.begin(), types.end(),
+                              [&pt](const auto& info) { return info->page.format == pt.format; });
+        }
         return it != types.end() ? static_cast<size_t>(std::distance(types.begin(), it)) :
                                    PageTypeSelectionMenuBase::COPY_CURRENT_PLACEHOLDER;
     };

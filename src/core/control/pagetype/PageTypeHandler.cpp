@@ -97,6 +97,11 @@ auto PageTypeHandler::getSpecialPageTypes() -> const std::vector<std::unique_ptr
 auto PageTypeHandler::getInfoOn(const PageType& pt) const -> const PageTypeInfo* {
     const auto& vector = pt.isSpecial() ? specialTypes : types;
     auto it = std::find_if(vector.begin(), vector.end(), [&](const auto& info) { return info->page == pt; });
+    if (it != vector.end()) {
+        return it->get();
+    }
+    // Fall back to matching by format if exact match (format + config) fails
+    it = std::find_if(vector.begin(), vector.end(), [&](const auto& info) { return info->page.format == pt.format; });
     return it == vector.end() ? nullptr : it->get();
 }
 

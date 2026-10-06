@@ -63,6 +63,11 @@ protected:
      */
     bool isIsometricBackground(double& triangleSize) const;
 
+    /**
+     * @brief Get active grid raster size (falling back to settings if not configured on current page)
+     */
+    [[nodiscard]] double getCurrentGridSize() const;
+
 public:
     /**
      * @brief If a value is near enough to the y-coordinate of a grid point, it returns the nearest y-coordinate of the

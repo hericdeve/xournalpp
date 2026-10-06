@@ -98,10 +98,24 @@ bool SnapToGridInputHandler::isIsometricBackground(double& triangleSize) const {
     return true;
 }
 
+double SnapToGridInputHandler::getCurrentGridSize() const {
+    if (currentPage) {
+        const PageType bgType = currentPage->getBackgroundType();
+        if (bgType.format == PageTypeFormat::Dotted || bgType.format == PageTypeFormat::Graph) {
+            const BackgroundConfig config(bgType.config);
+            double size = DEFAULT_RASTER_SIZE;
+            if (config.loadValue(CFG_RASTER, size) && size > 0.1) {
+                return size;
+            }
+        }
+    }
+    return settings->getSnapGridSize();
+}
+
 double SnapToGridInputHandler::snapVertically(double y, bool alt) const {
     if (alt != settings->isSnapGrid()) {
         ensureOffsetsCached();
-        return Snapping::snapVertically(y, settings->getSnapGridSize(), settings->getSnapGridTolerance(),
+        return Snapping::snapVertically(y, getCurrentGridSize(), settings->getSnapGridTolerance(),
                                         cachedYOffset);
     }
     return y;
@@ -110,7 +124,7 @@ double SnapToGridInputHandler::snapVertically(double y, bool alt) const {
 double SnapToGridInputHandler::snapHorizontally(double x, bool alt) const {
     if (alt != settings->isSnapGrid()) {
         ensureOffsetsCached();
-        return Snapping::snapHorizontally(x, settings->getSnapGridSize(), settings->getSnapGridTolerance(),
+        return Snapping::snapHorizontally(x, getCurrentGridSize(), settings->getSnapGridTolerance(),
                                           cachedXOffset);
     }
     return x;
@@ -129,7 +143,7 @@ Point SnapToGridInputHandler::snapToGrid(Point const& pos, bool alt) const {
         return Snapping::snapToGrid(pos, xStep, yStep, settings->getSnapGridTolerance(), cachedXOffset, cachedYOffset);
     }
 
-    const double gridSize = settings->getSnapGridSize();
+    const double gridSize = getCurrentGridSize();
     return Snapping::snapToGrid(pos, gridSize, gridSize, settings->getSnapGridTolerance(), cachedXOffset,
                                 cachedYOffset);
 }

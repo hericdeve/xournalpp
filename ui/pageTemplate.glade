@@ -12,6 +12,13 @@
     <property name="step-increment">1</property>
     <property name="page-increment">10</property>
   </object>
+  <object class="GtkAdjustment" id="adjustmentPatternSpacing">
+    <property name="lower">0.1</property>
+    <property name="upper">500</property>
+    <property name="value">5</property>
+    <property name="step-increment">0.5</property>
+    <property name="page-increment">1</property>
+  </object>
   <object class="GtkImage" id="iconCancel">
     <property name="visible">True</property>
     <property name="can-focus">False</property>
@@ -53,7 +60,7 @@
           </packing>
         </child>
         <child>
-          <!-- n-columns=3 n-rows=5 -->
+          <!-- n-columns=3 n-rows=7 -->
           <object class="GtkGrid" id="grid1">
             <property name="visible">True</property>
             <property name="can-focus">False</property>
@@ -115,6 +122,62 @@
               </packing>
             </child>
             <child>
+              <object class="GtkLabel" id="lbPatternSpacing">
+                <property name="name">lbPatternSpacing</property>
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="label" translatable="yes">&lt;b&gt;Dot Spacing&lt;/b&gt;</property>
+                <property name="use-markup">True</property>
+                <property name="xalign">0</property>
+              </object>
+              <packing>
+                <property name="left-attach">0</property>
+                <property name="top-attach">4</property>
+              </packing>
+            </child>
+            <child>
+              <object class="GtkBox" id="boxPatternSpacing">
+                <property name="name">boxPatternSpacing</property>
+                <property name="visible">True</property>
+                <property name="can-focus">False</property>
+                <property name="spacing">6</property>
+                <child>
+                  <object class="GtkSpinButton" id="spPatternSpacing">
+                    <property name="name">spPatternSpacing</property>
+                    <property name="visible">True</property>
+                    <property name="can-focus">True</property>
+                    <property name="adjustment">adjustmentPatternSpacing</property>
+                    <property name="climb-rate">0.1</property>
+                    <property name="digits">2</property>
+                    <property name="numeric">True</property>
+                    <property name="width-chars">6</property>
+                  </object>
+                  <packing>
+                    <property name="expand">True</property>
+                    <property name="fill">True</property>
+                    <property name="position">0</property>
+                  </packing>
+                </child>
+                <child>
+                  <object class="GtkComboBoxText" id="cbPatternSpacingUnit">
+                    <property name="name">cbPatternSpacingUnit</property>
+                    <property name="visible">True</property>
+                    <property name="can-focus">False</property>
+                  </object>
+                  <packing>
+                    <property name="expand">False</property>
+                    <property name="fill">True</property>
+                    <property name="position">1</property>
+                  </packing>
+                </child>
+              </object>
+              <packing>
+                <property name="left-attach">1</property>
+                <property name="top-attach">4</property>
+                <property name="width">2</property>
+              </packing>
+            </child>
+            <child>
               <object class="GtkCheckButton" id="cbCopyLastPage">
                 <property name="label" translatable="yes">Copy current page background instead</property>
                 <property name="name">cbCopyLastPage</property>
@@ -126,7 +189,23 @@
               </object>
               <packing>
                 <property name="left-attach">0</property>
-                <property name="top-attach">4</property>
+                <property name="top-attach">5</property>
+                <property name="width">3</property>
+              </packing>
+            </child>
+            <child>
+              <object class="GtkCheckButton" id="cbApplyToCurrentPage">
+                <property name="label" translatable="yes">Apply to current page</property>
+                <property name="name">cbApplyToCurrentPage</property>
+                <property name="visible">True</property>
+                <property name="can-focus">True</property>
+                <property name="receives-default">False</property>
+                <property name="tooltip-text" translatable="yes">Update the background and spacing of the active page immediately.</property>
+                <property name="draw-indicator">True</property>
+              </object>
+              <packing>
+                <property name="left-attach">0</property>
+                <property name="top-attach">6</property>
                 <property name="width">3</property>
               </packing>
             </child>

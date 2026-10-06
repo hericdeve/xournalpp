@@ -28,6 +28,11 @@ public:
     bool loadValue(const std::string& key, double& value) const;
     bool loadValueHex(const std::string& key, uint32_t& value) const;
 
+    void setValue(const std::string& key, const std::string& value);
+    void setValue(const std::string& key, double value);
+    void removeValue(const std::string& key);
+    std::string toString() const;
+
 private:
     std::map<std::string, std::string> data;
 };

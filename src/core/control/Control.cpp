@@ -1023,7 +1023,7 @@ void Control::updateBackgroundSizeButton() {
 
 void Control::paperTemplate() {
     auto popup = xoj::popup::PopupWindowWrapper<xoj::popup::PageTemplateDialog>(this->gladeSearchPath, settings,
-                                                                                win->getToolMenuHandler(), pageTypes);
+                                                                                win->getToolMenuHandler(), pageTypes, this);
     popup.show(GTK_WINDOW(this->win->getWindow()));
 }
 

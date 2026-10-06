@@ -22,12 +22,13 @@ class GladeSearchpath;
 class Settings;
 class ToolMenuHandler;
 class PageTypeSelectionPopoverGridOnly;
+class Control;
 
 namespace xoj::popup {
 class PageTemplateDialog final {
 public:
     PageTemplateDialog(GladeSearchpath* gladeSearchPath, Settings* settings, ToolMenuHandler* toolmenu,
-                       PageTypeHandler* types);
+                       PageTypeHandler* types, Control* control = nullptr);
     PageTemplateDialog(PageTemplateDialog&) = delete;
     PageTemplateDialog(PageTemplateDialog&&) = delete;
     PageTemplateDialog& operator=(PageTemplateDialog&) = delete;
@@ -51,6 +52,8 @@ private:
     void loadFromFile();
     void updateDataFromModel();
     void saveToModel();
+    void updateSpacingControls();
+    void applyToCurrentPage();
 
 private:
     GladeSearchpath* gladeSearchPath;  // For opening subdialogs as needed
@@ -59,6 +62,7 @@ private:
     Settings* settings;
     ToolMenuHandler* toolMenuHandler;
     PageTypeHandler* types;
+    Control* control;
 
     PageTemplateSettings model;
 
@@ -69,6 +73,8 @@ private:
      */
     bool saved = false;
 
+    double currentSpacingScale = 2.83464567;  // Points per unit (default: mm)
+
 private:
     // Sub-widgets, owned by this->window
     GtkLabel* pageSizeLabel;
@@ -76,5 +82,11 @@ private:
     GtkColorChooser* backgroundColorChooser;
     GtkToggleButton* copyLastPageButton;
     GtkToggleButton* copyLastPageSizeButton;
+
+    GtkLabel* patternSpacingLabel = nullptr;
+    GtkWidget* patternSpacingBox = nullptr;
+    GtkSpinButton* patternSpacingSpin = nullptr;
+    GtkComboBoxText* patternSpacingUnit = nullptr;
+    GtkToggleButton* applyToCurrentPageButton = nullptr;
 };
 };  // namespace xoj::popup
