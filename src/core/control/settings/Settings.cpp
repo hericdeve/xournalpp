@@ -282,6 +282,7 @@ void Settings::loadDefault() {
     this->laserPointerFadeOutTime = 500;
 
     this->colorPaletteSetting = Util::getBuiltInPaletteDirectoryPath() / DEFAULT_PALETTE_FILE;
+    this->clearCustomDataModifications();
 }
 
 auto Settings::loadViewMode(ViewModeId mode) -> bool {
@@ -916,6 +917,8 @@ auto Settings::load() -> bool {
 #else
     setenv("LANGUAGE", this->preferredLocale.c_str(), 1);
 #endif
+    this->clearCustomDataModifications();
+
 
     return true;
 }
@@ -1381,6 +1384,7 @@ void Settings::save() {
 
     xmlSaveFormatFileEnc(char_cast(filepath.u8string().c_str()), doc, "UTF-8", 1);
     xmlFreeDoc(doc);
+    this->clearCustomDataModifications();
 }
 
 void Settings::saveData(xmlNodePtr root, const string& name, SElement& elem) {
@@ -2248,6 +2252,9 @@ void Settings::setSidebarSelectedTab(size_t tab) {
 }
 
 void Settings::setMainWndSize(int width, int height) {
+    if (this->mainWndWidth == width && this->mainWndHeight == height) {
+        return;
+    }
     this->mainWndWidth = width;
     this->mainWndHeight = height;
 
@@ -2281,6 +2288,21 @@ auto Settings::getSelectedToolbar() const -> string const& { return this->select
 auto Settings::getCustomElement(const string& name) -> SElement& { return this->data[name]; }
 
 void Settings::customSettingsChanged() { save(); }
+
+auto Settings::hasCustomDataModifications() const -> bool {
+    for (const auto& [name, elem]: this->data) {
+        if (elem.isModified()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Settings::clearCustomDataModifications() {
+    for (auto& [name, elem]: this->data) {
+        elem.clearModified();
+    }
+}
 
 auto Settings::getButtonConfig(unsigned int id) -> ButtonConfig* {
     if (id >= this->buttonConfig.size()) {
@@ -2716,8 +2738,36 @@ auto SElement::attributes() -> std::map<string, SAttribute>& { return this->elem
 auto SElement::children() -> std::map<string, SElement>& { return this->element->children; }
 
 void SElement::clear() {
+    if (!this->element->attributes.empty() || !this->element->children.empty()) {
+        this->element->modified = true;
+    }
     this->element->attributes.clear();
     this->element->children.clear();
+}
+
+auto SElement::isModified() const -> bool {
+    if (!this->element) {
+        return false;
+    }
+    if (this->element->modified) {
+        return true;
+    }
+    for (const auto& [name, child]: this->element->children) {
+        if (child.isModified()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void SElement::clearModified() {
+    if (!this->element) {
+        return;
+    }
+    this->element->modified = false;
+    for (auto& [name, child]: this->element->children) {
+        child.clearModified();
+    }
 }
 
 auto SElement::child(const string& name) -> SElement& { return this->element->children[name]; }
@@ -2728,30 +2778,61 @@ void SElement::setComment(const string& name, const string& comment) {
 }
 
 void SElement::setIntHex(const string& name, const int value) {
+    auto it = this->element->attributes.find(name);
+    if (it != this->element->attributes.end() && it->second.type == ATTRIBUTE_TYPE_INT_HEX &&
+        it->second.iValue == value) {
+        return;
+    }
+    this->element->modified = true;
     SAttribute& attrib = this->element->attributes[name];
     attrib.iValue = value;
     attrib.type = ATTRIBUTE_TYPE_INT_HEX;
 }
 
 void SElement::setInt(const string& name, const int value) {
+    auto it = this->element->attributes.find(name);
+    if (it != this->element->attributes.end() && it->second.type == ATTRIBUTE_TYPE_INT &&
+        it->second.iValue == value) {
+        return;
+    }
+    this->element->modified = true;
     SAttribute& attrib = this->element->attributes[name];
     attrib.iValue = value;
     attrib.type = ATTRIBUTE_TYPE_INT;
 }
 
 void SElement::setBool(const string& name, const bool value) {
+    int intVal = value ? 1 : 0;
+    auto it = this->element->attributes.find(name);
+    if (it != this->element->attributes.end() && it->second.type == ATTRIBUTE_TYPE_BOOLEAN &&
+        it->second.iValue == intVal) {
+        return;
+    }
+    this->element->modified = true;
     SAttribute& attrib = this->element->attributes[name];
-    attrib.iValue = value;
+    attrib.iValue = intVal;
     attrib.type = ATTRIBUTE_TYPE_BOOLEAN;
 }
 
 void SElement::setString(const string& name, const string& value) {
+    auto it = this->element->attributes.find(name);
+    if (it != this->element->attributes.end() && it->second.type == ATTRIBUTE_TYPE_STRING &&
+        it->second.sValue == value) {
+        return;
+    }
+    this->element->modified = true;
     SAttribute& attrib = this->element->attributes[name];
     attrib.sValue = value;
     attrib.type = ATTRIBUTE_TYPE_STRING;
 }
 
 void SElement::setDouble(const string& name, const double value) {
+    auto it = this->element->attributes.find(name);
+    if (it != this->element->attributes.end() && it->second.type == ATTRIBUTE_TYPE_DOUBLE &&
+        it->second.dValue == value) {
+        return;
+    }
+    this->element->modified = true;
     SAttribute& attrib = this->element->attributes[name];
     attrib.dValue = value;
     attrib.type = ATTRIBUTE_TYPE_DOUBLE;

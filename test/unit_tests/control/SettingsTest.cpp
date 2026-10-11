@@ -197,3 +197,141 @@ TEST(SettingsTest, testPenPresetsDefaultsAndPersistence) {
 
     fs::remove(outPath);
 }
+
+TEST(SettingsTest, testSElementModificationTracking) {
+    SElement elem;
+    EXPECT_FALSE(elem.isModified());
+
+    // Setting new values marks modified
+    elem.setInt("int_val", 42);
+    EXPECT_TRUE(elem.isModified());
+    elem.clearModified();
+    EXPECT_FALSE(elem.isModified());
+
+    // Setting the same value does not mark modified
+    elem.setInt("int_val", 42);
+    EXPECT_FALSE(elem.isModified());
+
+    // Setting a different value marks modified
+    elem.setInt("int_val", 43);
+    EXPECT_TRUE(elem.isModified());
+    elem.clearModified();
+
+    // Bool testing
+    elem.setBool("bool_val", true);
+    EXPECT_TRUE(elem.isModified());
+    elem.clearModified();
+    elem.setBool("bool_val", true);
+    EXPECT_FALSE(elem.isModified());
+    elem.setBool("bool_val", false);
+    EXPECT_TRUE(elem.isModified());
+    elem.clearModified();
+
+    // String testing
+    elem.setString("str_val", "hello");
+    EXPECT_TRUE(elem.isModified());
+    elem.clearModified();
+    elem.setString("str_val", "hello");
+    EXPECT_FALSE(elem.isModified());
+    elem.setString("str_val", "world");
+    EXPECT_TRUE(elem.isModified());
+    elem.clearModified();
+
+    // Double testing
+    elem.setDouble("dbl_val", 3.14);
+    EXPECT_TRUE(elem.isModified());
+    elem.clearModified();
+    elem.setDouble("dbl_val", 3.14);
+    EXPECT_FALSE(elem.isModified());
+    elem.setDouble("dbl_val", 2.71);
+    EXPECT_TRUE(elem.isModified());
+    elem.clearModified();
+
+    // Hex int testing
+    elem.setIntHex("hex_val", 0xff00);
+    EXPECT_TRUE(elem.isModified());
+    elem.clearModified();
+    elem.setIntHex("hex_val", 0xff00);
+    EXPECT_FALSE(elem.isModified());
+    elem.setIntHex("hex_val", 0x00ff);
+    EXPECT_TRUE(elem.isModified());
+    elem.clearModified();
+
+    // Child element modification bubbles up to parent
+    SElement& child = elem.child("child_elem");
+    EXPECT_FALSE(elem.isModified());
+    child.setString("tool_name", "PEN");
+    EXPECT_TRUE(child.isModified());
+    EXPECT_TRUE(elem.isModified());
+    elem.clearModified();
+    EXPECT_FALSE(elem.isModified());
+    EXPECT_FALSE(child.isModified());
+}
+
+TEST(SettingsTest, testMultiWindowSettingsPreservation) {
+    const fs::path settingsPath = fs::temp_directory_path() / "xopp_multi_window_settings_test.xml";
+    if (fs::exists(settingsPath)) {
+        fs::remove(settingsPath);
+    }
+
+    // Setup initial settings file
+    {
+        Settings initialSettings{settingsPath};
+        initialSettings.setMainWndSize(800, 600);
+        initialSettings.setFloatingToolbarHorizontal(true);
+        initialSettings.setDrawAndHoldResizeEnabled(false);
+        SElement& tools = initialSettings.getCustomElement("tools");
+        tools.setString("current", "PEN");
+        SElement& pen = tools.child("PEN");
+        pen.setIntHex("color", 0x000000);
+        initialSettings.save();
+    }
+
+    // Window 1 and Window 2 both load settings into independent objects
+    Settings win1{settingsPath};
+    win1.load();
+    Settings win2{settingsPath};
+    win2.load();
+
+    EXPECT_FALSE(win1.hasCustomDataModifications());
+    EXPECT_FALSE(win2.hasCustomDataModifications());
+
+    // Window 1 modifies a setting and saves
+    win1.setFloatingToolbarHorizontal(false);
+    win1.setDrawAndHoldResizeEnabled(true);
+    win1.save();
+
+    // Window 2 closes without layout changes or tool modifications
+    // Simulates Control::saveSettings() in Window 2:
+    win2.setMainWndSize(800, 600);           // Same as win2's mainWndWidth/Height -> early return
+    win2.setMainWndMaximized(false);        // Same -> early return
+    win2.setMenubarVisible(true);           // Same -> early return
+    win2.setToolbarVisible(true);           // Same -> early return
+    win2.setSidebarVisible(true);           // Same -> early return
+    win2.setFloatingToolbarVisible(false);  // Same -> early return
+
+    // ToolHandler::saveSettings() in Window 2: same values as loaded
+    SElement& win2Tools = win2.getCustomElement("tools");
+    win2Tools.setString("current", "PEN");
+    SElement& win2Pen = win2Tools.child("PEN");
+    win2Pen.setIntHex("color", 0x000000);
+
+    // Unmodified Window 2 has no custom data modifications
+    EXPECT_FALSE(win2.hasCustomDataModifications());
+
+    // Because hasCustomDataModifications() is false, Window 2 does NOT trigger a save
+    if (win2.hasCustomDataModifications()) {
+        win2.customSettingsChanged();
+        win2.clearCustomDataModifications();
+    }
+
+    // Now open a new Window 3, loading the settings file:
+    Settings win3{settingsPath};
+    win3.load();
+
+    // Verify Window 1's modifications were NOT overwritten by Window 2's closure
+    EXPECT_EQ(win3.isFloatingToolbarHorizontal(), false);
+    EXPECT_EQ(win3.getDrawAndHoldResizeEnabled(), true);
+
+    fs::remove(settingsPath);
+}

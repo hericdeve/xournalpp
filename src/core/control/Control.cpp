@@ -302,7 +302,10 @@ void Control::saveSettings() {
     this->sidebar->saveSize();
     this->sidebar->saveSelectedTab();
 
-    this->settings->save();
+    if (this->settings->hasCustomDataModifications()) {
+        this->settings->customSettingsChanged();  // Trigger save
+        this->settings->clearCustomDataModifications();
+    }
 }
 
 void Control::initWindow(MainWindow* win) {

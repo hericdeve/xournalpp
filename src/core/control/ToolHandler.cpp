@@ -425,7 +425,6 @@ auto ToolHandler::getTools() const -> std::array<std::unique_ptr<Tool>, TOOL_COU
 
 void ToolHandler::saveSettings() const {
     SElement& s = settings->getCustomElement("tools");
-    s.clear();
 
     s.setString("current", this->activeTool->getName());
 
@@ -488,7 +487,6 @@ void ToolHandler::saveSettings() const {
         }
     }
 
-    settings->customSettingsChanged();
 }
 
 void ToolHandler::loadSettings() {

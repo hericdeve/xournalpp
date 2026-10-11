@@ -69,6 +69,8 @@ public:
 
 class SElement final {
     struct SElementData {
+        bool modified = false;
+
     private:
         std::map<std::string, SAttribute> attributes;
         std::map<std::string, SElement> children;
@@ -97,6 +99,9 @@ public:
 
     std::map<std::string, SAttribute>& attributes();
     std::map<std::string, SElement>& children();
+
+    bool isModified() const;
+    void clearModified();
 
 private:
     std::shared_ptr<SElementData> element = std::make_shared<SElementData>();
@@ -669,6 +674,9 @@ public:
      * Call this after you have done all custom settings changes
      */
     void customSettingsChanged();
+    bool hasCustomDataModifications() const;
+    void clearCustomDataModifications();
+
 
     /**
      * Do not save settings until transactionEnd() is called
@@ -683,6 +691,8 @@ public:
     LatexSettings latexSettings{};
 
     inline const fs::path& getSettingsFile() const { return filepath; }
+    bool isModified = false;
+
 
 private:
     /**
