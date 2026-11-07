@@ -13,6 +13,7 @@
 
 #include "control/AudioController.h"                             // for Audi...
 #include "control/ClipboardHandler.h"                            // for Clip...
+#include "control/shaperecognizer/svg/SvgPathParser.h"
 #include "control/CompassController.h"                           // for Comp...
 #include "control/NavigationHistory.h"                           // for Navi...
 #include "control/RecentManager.h"                               // for Rece...
@@ -2593,6 +2594,180 @@ void Control::clipboardPasteXournal(ObjectInputStream& in) {
     } catch (const std::exception& e) {
         g_warning("could not paste, Exception occurred: %s", e.what());
         Stacktrace::printStacktrace();
+    }
+}
+namespace {
+
+struct SvgStrokeData {
+    std::string d;
+    std::string stroke = "#000000";
+    double strokeWidth = 1.0;
+    std::string xoppWidths;
+    std::string dataTool = "pen";
+    double opacity = 1.0;
+};
+
+struct SvgParserState {
+    std::vector<SvgStrokeData> strokes;
+};
+
+static void svgStartElement(GMarkupParseContext* context, const gchar* element_name,
+                            const gchar** attribute_names, const gchar** attribute_values,
+                            gpointer user_data, GError** error) {
+    if (strcmp(element_name, "path") == 0) {
+        auto* state = static_cast<SvgParserState*>(user_data);
+        SvgStrokeData data;
+        for (int i = 0; attribute_names[i] != nullptr; ++i) {
+            const char* name = attribute_names[i];
+            const char* val = attribute_values[i];
+            if (strcmp(name, "d") == 0) {
+                data.d = val;
+            } else if (strcmp(name, "stroke") == 0) {
+                data.stroke = val;
+            } else if (strcmp(name, "stroke-width") == 0) {
+                data.strokeWidth = g_ascii_strtod(val, nullptr);
+            } else if (strcmp(name, "xopp:widths") == 0 || strcmp(name, "widths") == 0) {
+                data.xoppWidths = val;
+            } else if (strcmp(name, "data-tool") == 0) {
+                data.dataTool = val;
+            } else if (strcmp(name, "opacity") == 0 || strcmp(name, "stroke-opacity") == 0) {
+                data.opacity = g_ascii_strtod(val, nullptr);
+            }
+        }
+        if (!data.d.empty()) {
+            state->strokes.push_back(std::move(data));
+        }
+    }
+}
+
+static auto parseHexColor(const std::string& hex) -> Color {
+    if (hex.empty()) {
+        return Color(0, 0, 0, 255);
+    }
+    size_t start = (hex[0] == '#') ? 1 : 0;
+    if (hex.size() - start == 6) {
+        unsigned int r = 0, g = 0, b = 0;
+        if (sscanf(hex.c_str() + start, "%02x%02x%02x", &r, &g, &b) == 3) {
+            return Color(static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b), 255);
+        }
+    } else if (hex.size() - start == 3) {
+        unsigned int r = 0, g = 0, b = 0;
+        if (sscanf(hex.c_str() + start, "%1x%1x%1x", &r, &g, &b) == 3) {
+            return Color(static_cast<uint8_t>(r * 17), static_cast<uint8_t>(g * 17), static_cast<uint8_t>(b * 17), 255);
+        }
+    }
+    return Color(0, 0, 0, 255);
+}
+
+}  // namespace
+
+void Control::clipboardPasteSvg(std::string svg) {
+    auto pNr = getCurrentPageNo();
+    if (pNr == npos && win != nullptr) {
+        return;
+    }
+
+    this->doc->lock();
+    PageRef page = this->doc->getPage(pNr);
+    Layer* layer = page->getSelectedLayer();
+
+    XojPageView* view = win->getXournal()->getViewFor(pNr);
+
+    if (!view || !page) {
+        this->doc->unlock();
+        return;
+    }
+
+    this->doc->unlock();
+
+    try {
+        SvgParserState state;
+        GMarkupParser parser = {svgStartElement, nullptr, nullptr, nullptr, nullptr};
+        GMarkupParseContext* ctx = g_markup_parse_context_new(&parser, static_cast<GMarkupParseFlags>(0), &state, nullptr);
+        GError* err = nullptr;
+        g_markup_parse_context_parse(ctx, svg.c_str(), static_cast<gssize>(svg.size()), &err);
+        if (!err) {
+            g_markup_parse_context_end_parse(ctx, &err);
+        }
+        if (err) {
+            g_error_free(err);
+        }
+        g_markup_parse_context_free(ctx);
+
+        if (state.strokes.empty()) {
+            return;
+        }
+
+        InsertionOrder insertionOrder;
+        Element::Index n = 0;
+        for (auto& strokeData: state.strokes) {
+            auto subpaths = xoj::svg::SvgPathParser::parsePathData(strokeData.d);
+            for (auto& sp: subpaths) {
+                if (sp.points.empty()) continue;
+                std::vector<double> widths;
+                if (!strokeData.xoppWidths.empty()) {
+                    const char* p = strokeData.xoppWidths.c_str();
+                    while (*p) {
+                        while (*p && g_ascii_isspace(static_cast<guchar>(*p))) p++;
+                        if (!*p) break;
+                        char* end = nullptr;
+                        double w = g_ascii_strtod(p, &end);
+                        if (end > p) {
+                            widths.push_back(w);
+                            p = end;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if (widths.size() == sp.points.size()) {
+                    for (size_t i = 0; i < sp.points.size(); ++i) {
+                        sp.points[i].z = widths[i];
+                    }
+                }
+                auto stroke = std::make_unique<Stroke>();
+                stroke->setWidth(strokeData.strokeWidth > 0 ? strokeData.strokeWidth : 1.0);
+                stroke->setColor(parseHexColor(strokeData.stroke));
+                if (strokeData.dataTool == "highlighter" || strokeData.opacity < 0.8) {
+                    stroke->setToolType(StrokeTool::HIGHLIGHTER);
+                } else {
+                    stroke->setToolType(StrokeTool::PEN);
+                }
+                stroke->setPointVector(std::move(sp.points));
+                insertionOrder.emplace_back(std::move(stroke), n++);
+            }
+        }
+
+        if (insertionOrder.empty()) {
+            return;
+        }
+
+        auto [selection, bounds] =
+                SelectionFactory::createFromFloatingElements(this, page, layer, view, std::move(insertionOrder));
+
+        auto pasteAddUndoAction = std::make_unique<AddUndoAction>(page, false);
+        for (const Element* elem: selection->getElementsView()) {
+            auto* e = const_cast<Element*>(elem);
+            pasteAddUndoAction->addElement(layer, e, layer->indexOf(e));
+        }
+        undoRedo->addUndoAction(std::move(pasteAddUndoAction));
+
+        double x = 0;
+        double y = 0;
+        win->getXournal()->getPasteTarget(x, y);
+
+        x = std::max(0.0, x - selection->getWidth() / 2);
+        y = std::max(0.0, y - selection->getHeight() / 2);
+
+        auto dx = x - selection->getXOnView();
+        auto dy = y - selection->getYOnView();
+
+        selection->moveSelection(dx, dy);
+        selection->mouseUp();
+
+        win->getXournal()->setSelection(selection.release());
+    } catch (const std::exception& e) {
+        g_warning("could not paste SVG, Exception occurred: %s", e.what());
     }
 }
 

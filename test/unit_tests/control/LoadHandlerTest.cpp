@@ -25,6 +25,7 @@
 
 #include "control/xojfile/LoadHandler.h"
 #include "control/xojfile/SaveHandler.h"
+#include "control/shaperecognizer/svg/SvgPathParser.h"
 #include "model/Element.h"
 #include "model/Image.h"
 #include "model/Link.h"
@@ -824,4 +825,24 @@ TEST(ControlLoadHandler, testUrlLink) {
     check_link(2, u8"Chinese characters: 测试", u8"http://見.香港/", TextAlignment::LEFT);
     check_link(3, u8"Other non-ASCII characters:\nHæuñßéř, dǒńg-bǎǐ, łúčný, qǐng-wèn, vò-địâ",
                u8"mailto:françois.rené@café-crème.fr", TextAlignment::RIGHT);
+}
+TEST(ControlLoadHandler, testSvgPathStrokeParsing) {
+    std::string d = "M 10 20 L 30 40 L 50 60";
+    auto subpaths = xoj::svg::SvgPathParser::parsePathData(d);
+    ASSERT_EQ(subpaths.size(), 1);
+    ASSERT_EQ(subpaths[0].points.size(), 3);
+    EXPECT_DOUBLE_EQ(subpaths[0].points[0].x, 10.0);
+    EXPECT_DOUBLE_EQ(subpaths[0].points[0].y, 20.0);
+    EXPECT_DOUBLE_EQ(subpaths[0].points[1].x, 30.0);
+    EXPECT_DOUBLE_EQ(subpaths[0].points[1].y, 40.0);
+    EXPECT_DOUBLE_EQ(subpaths[0].points[2].x, 50.0);
+    EXPECT_DOUBLE_EQ(subpaths[0].points[2].y, 60.0);
+
+    Stroke stroke;
+    stroke.setPointVector(std::move(subpaths[0].points));
+    stroke.setWidth(2.5);
+    stroke.setColor(Color(255, 0, 0, 255));
+    EXPECT_EQ(stroke.getPointCount(), 3);
+    EXPECT_DOUBLE_EQ(stroke.getWidth(), 2.5);
+    EXPECT_EQ(stroke.getColor(), Color(255, 0, 0, 255));
 }

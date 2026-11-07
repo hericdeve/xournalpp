@@ -370,6 +370,7 @@ public:
     void clipboardPasteText(std::string text) override;
     void clipboardPasteImage(GdkPixbuf* img) override;
     void clipboardPasteXournal(ObjectInputStream& in) override;
+    void clipboardPasteSvg(std::string svg) override;
     void deleteSelection() override;
 
     void clipboardPaste(ElementPtr e);

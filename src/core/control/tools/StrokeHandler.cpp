@@ -16,6 +16,7 @@
 #include "control/settings/Settings.h"                      // for Settings
 #include "control/settings/SettingsEnums.h"                 // for EmptyLastPageAppendType
 #include "control/shaperecognizer/ShapeRecognizer.h"        // for ShapeRecognizer
+#include "control/shaperecognizer/custom/CircuitFeatureClassifier.h"
 #include "control/shaperecognizer/custom/CustomShapeManager.h"
 #include "control/tools/InputHandler.h"                     // for InputHandler::P...
 #include "control/tools/SnapToGridInputHandler.h"           // for SnapToGridInput...
@@ -169,15 +170,36 @@ void StrokeHandler::triggerHoldShapeRecognition() {
         return;
     }
 
-    ShapeRecognizer reco;
-    auto recognized = reco.recognizePatterns(this->stroke.get(), this->control->getSettings()->getStrokeRecognizerMinSize());
-
     bool isCircuit = false;
     const xoj::circuit::CircuitTemplate* circuitTpl = nullptr;
     Point cTermStart{0.0, 0.0};
     Point cTermEnd{0.0, 0.0};
+    std::unique_ptr<Stroke> recognized = nullptr;
 
-    if (!recognized && this->control->getCustomShapeManager()) {
+    // 1. Check circuit components first if the stroke exhibits clear oscillating or ground features,
+    //    so ShapeRecognizer does not prematurely approximate coils/zig-zags into triangles or rectangles.
+    auto featClass = xoj::circuit::CircuitFeatureClassifier::classify(this->stroke.get());
+    bool preferCircuit = (featClass == xoj::circuit::CircuitFeatureClass::ResistorIeee ||
+                          featClass == xoj::circuit::CircuitFeatureClass::Inductor ||
+                          featClass == xoj::circuit::CircuitFeatureClass::Ground);
+
+    if (preferCircuit && this->control->getCustomShapeManager()) {
+        xoj::circuit::CircuitRecognitionResult cRes;
+        recognized = this->control->getCustomShapeManager()->recognize(this->stroke.get(), &cRes);
+        if (recognized) {
+            isCircuit = true;
+            circuitTpl = cRes.matchedTemplate;
+            cTermStart = cRes.terminalStart;
+            cTermEnd = cRes.terminalEnd;
+        }
+    }
+
+    if (!recognized) {
+        ShapeRecognizer reco;
+        recognized = reco.recognizePatterns(this->stroke.get(), this->control->getSettings()->getStrokeRecognizerMinSize());
+    }
+
+    if (!recognized && !preferCircuit && this->control->getCustomShapeManager()) {
         xoj::circuit::CircuitRecognitionResult cRes;
         recognized = this->control->getCustomShapeManager()->recognize(this->stroke.get(), &cRes);
         if (recognized) {

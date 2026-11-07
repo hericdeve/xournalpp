@@ -370,10 +370,8 @@ auto CircuitSnapper::snapBjtTransistor(const BjtTransistorMatch& match, const St
 
     Point baseCenter = match.baseCenter;
     bool isVert = match.isVertical;
-
-    // Standard IEEE BJT geometry dimensions
-    constexpr double BASE_BAR_HALF_LEN = 16.0;
-    constexpr double LEAD_OFFSET_Y = 10.0;
+    const double baseHalfLen = std::clamp(match.baseBarHalfLen, 12.0, 28.0);
+    const double leadOffset = baseHalfLen * 0.55;
 
     if (isVert) {
         bool leadsOnRight = (match.collectorPin.x >= baseCenter.x);
@@ -382,40 +380,63 @@ auto CircuitSnapper::snapBjtTransistor(const BjtTransistorMatch& match, const St
         // 1. Base Pin & Horizontal Base Lead: connects basePin to baseCenter
         auto sBaseLead = std::make_unique<Stroke>();
         sBaseLead->applyStyleFrom(styleSource);
-        sBaseLead->addPoint(match.basePin);
+        sBaseLead->addPoint(Point(match.basePin.x, baseCenter.y));
         sBaseLead->addPoint(baseCenter);
         results.push_back(std::move(sBaseLead));
 
         // 2. Base Bar: vertical thick bar centered at baseCenter
         auto sBaseBar = std::make_unique<Stroke>();
         sBaseBar->applyStyleFrom(styleSource);
-        sBaseBar->setWidth(sBaseBar->getWidth() * 1.5); // Slightly thicker for IEEE base bar
-        sBaseBar->addPoint(Point(baseCenter.x, baseCenter.y - BASE_BAR_HALF_LEN));
-        sBaseBar->addPoint(Point(baseCenter.x, baseCenter.y + BASE_BAR_HALF_LEN));
+        sBaseBar->setWidth(sBaseBar->getWidth() * 1.35);
+        sBaseBar->addPoint(Point(baseCenter.x, baseCenter.y - baseHalfLen));
+        sBaseBar->addPoint(Point(baseCenter.x, baseCenter.y + baseHalfLen));
         results.push_back(std::move(sBaseBar));
 
-        // 3. Collector Branch: from (baseCenter.x, baseCenter.y - LEAD_OFFSET_Y) to collectorPin
-        Point cStart(baseCenter.x, baseCenter.y - LEAD_OFFSET_Y);
-        Point cKnee(baseCenter.x + 14.0 * leadDirX, baseCenter.y - 18.0);
+        // Align collector and emitter vertical dogleg column X if both have vertical tails or similar X
+        double colX = match.collectorPin.x;
+        double emiX = match.emitterPin.x;
+        if (std::abs(colX - emiX) <= 18.0) {
+            double avgX = (colX + emiX) * 0.5;
+            if (std::abs(avgX - baseCenter.x) >= 12.0) {
+                colX = avgX;
+                emiX = avgX;
+            }
+        }
+        if (std::abs(colX - baseCenter.x) < 12.0) colX = baseCenter.x + 18.0 * leadDirX;
+        if (std::abs(emiX - baseCenter.x) < 12.0) emiX = baseCenter.x + 18.0 * leadDirX;
+
+        // 3. Collector Branch: slanted from base bar to knee, then vertical to collectorPin (if extended)
+        Point cStart(baseCenter.x, baseCenter.y - leadOffset);
+        double cKneeY = std::min(cStart.y - 8.0,
+                                 match.hasCollectorDogleg ? match.collectorKnee.y : (cStart.y - 10.0));
+        Point cKnee(colX, std::max(match.collectorPin.y, cKneeY));
         auto sCollector = std::make_unique<Stroke>();
         sCollector->applyStyleFrom(styleSource);
         sCollector->addPoint(cStart);
         sCollector->addPoint(cKnee);
-        sCollector->addPoint(match.collectorPin);
+        if (std::abs(match.collectorPin.y - cKnee.y) >= 2.0) {
+            sCollector->addPoint(Point(colX, match.collectorPin.y));
+        }
         results.push_back(std::move(sCollector));
 
-        // 4. Emitter Branch: from (baseCenter.x, baseCenter.y + LEAD_OFFSET_Y) to emitterPin with Arrow
-        Point eStart(baseCenter.x, baseCenter.y + LEAD_OFFSET_Y);
-        Point eKnee(baseCenter.x + 14.0 * leadDirX, baseCenter.y + 18.0);
+        // 4. Emitter Branch: slanted from base bar to knee, then vertical to emitterPin (if extended)
+        Point eStart(baseCenter.x, baseCenter.y + leadOffset);
+        double eKneeY = std::max(eStart.y + 8.0,
+                                 match.hasEmitterDogleg ? match.emitterKnee.y : (eStart.y + 10.0));
+        Point eKnee(emiX, std::min(match.emitterPin.y, eKneeY));
         auto sEmitter = std::make_unique<Stroke>();
         sEmitter->applyStyleFrom(styleSource);
         sEmitter->addPoint(eStart);
         sEmitter->addPoint(eKnee);
-        sEmitter->addPoint(match.emitterPin);
+        if (std::abs(match.emitterPin.y - eKnee.y) >= 2.0) {
+            sEmitter->addPoint(Point(emiX, match.emitterPin.y));
+        }
         results.push_back(std::move(sEmitter));
 
-        // 5. Arrowhead on Emitter
-        Point midE((eStart.x + eKnee.x) * 0.5, (eStart.y + eKnee.y) * 0.5);
+        // 5. Arrowhead on Emitter slanted segment (near eKnee for NPN, near eStart for PNP)
+        Point tipE = match.isPnp ? Point(eStart.x + (eKnee.x - eStart.x) * 0.25,
+                                         eStart.y + (eKnee.y - eStart.y) * 0.25)
+                                 : eKnee;
         double dirX = match.isPnp ? (eStart.x - eKnee.x) : (eKnee.x - eStart.x);
         double dirY = match.isPnp ? (eStart.y - eKnee.y) : (eKnee.y - eStart.y);
         double dLen = std::hypot(dirX, dirY);
@@ -425,42 +446,147 @@ auto CircuitSnapper::snapBjtTransistor(const BjtTransistorMatch& match, const St
             double perpX = -dirY;
             double perpY = dirX;
 
-            constexpr double ARROW_SZ = 6.0;
+            constexpr double ARROW_SZ = 7.5;
             auto sArrow = std::make_unique<Stroke>();
             sArrow->applyStyleFrom(styleSource);
-            sArrow->addPoint(Point(midE.x - dirX * ARROW_SZ + perpX * (ARROW_SZ * 0.5),
-                                   midE.y - dirY * ARROW_SZ + perpY * (ARROW_SZ * 0.5)));
-            sArrow->addPoint(midE);
-            sArrow->addPoint(Point(midE.x - dirX * ARROW_SZ - perpX * (ARROW_SZ * 0.5),
-                                   midE.y - dirY * ARROW_SZ - perpY * (ARROW_SZ * 0.5)));
+            sArrow->addPoint(Point(tipE.x - dirX * ARROW_SZ + perpX * (ARROW_SZ * 0.55),
+                                   tipE.y - dirY * ARROW_SZ + perpY * (ARROW_SZ * 0.55)));
+            sArrow->addPoint(tipE);
+            sArrow->addPoint(Point(tipE.x - dirX * ARROW_SZ - perpX * (ARROW_SZ * 0.55),
+                                   tipE.y - dirY * ARROW_SZ - perpY * (ARROW_SZ * 0.55)));
             results.push_back(std::move(sArrow));
         }
     } else {
         // Horizontal orientation
         auto sBaseLead = std::make_unique<Stroke>();
         sBaseLead->applyStyleFrom(styleSource);
-        sBaseLead->addPoint(match.basePin);
+        sBaseLead->addPoint(Point(baseCenter.x, match.basePin.y));
         sBaseLead->addPoint(baseCenter);
         results.push_back(std::move(sBaseLead));
 
         auto sBaseBar = std::make_unique<Stroke>();
         sBaseBar->applyStyleFrom(styleSource);
-        sBaseBar->setWidth(sBaseBar->getWidth() * 1.5);
-        sBaseBar->addPoint(Point(baseCenter.x - BASE_BAR_HALF_LEN, baseCenter.y));
-        sBaseBar->addPoint(Point(baseCenter.x + BASE_BAR_HALF_LEN, baseCenter.y));
+        sBaseBar->setWidth(sBaseBar->getWidth() * 1.35);
+        sBaseBar->addPoint(Point(baseCenter.x - baseHalfLen, baseCenter.y));
+        sBaseBar->addPoint(Point(baseCenter.x + baseHalfLen, baseCenter.y));
         results.push_back(std::move(sBaseBar));
 
         auto sCollector = std::make_unique<Stroke>();
         sCollector->applyStyleFrom(styleSource);
-        sCollector->addPoint(Point(baseCenter.x - LEAD_OFFSET_Y, baseCenter.y));
+        sCollector->addPoint(Point(baseCenter.x - leadOffset, baseCenter.y));
         sCollector->addPoint(match.collectorPin);
         results.push_back(std::move(sCollector));
 
         auto sEmitter = std::make_unique<Stroke>();
         sEmitter->applyStyleFrom(styleSource);
-        sEmitter->addPoint(Point(baseCenter.x + LEAD_OFFSET_Y, baseCenter.y));
+        sEmitter->addPoint(Point(baseCenter.x + leadOffset, baseCenter.y));
         sEmitter->addPoint(match.emitterPin);
         results.push_back(std::move(sEmitter));
+    }
+
+    return results;
+}
+
+auto CircuitSnapper::snapMosfetTransistor(const MosfetTransistorMatch& match, const Stroke* styleSource)
+        -> std::vector<std::unique_ptr<Stroke>> {
+    std::vector<std::unique_ptr<Stroke>> results;
+
+    Point c = match.channelCenter;
+    double halfH = std::clamp(match.channelHalfLen, 14.0, 32.0);
+    double stubYOffset = halfH * 0.62;
+    bool rightSide = (match.drainPin.x >= c.x);
+    double dirX = rightSide ? 1.0 : -1.0;
+
+    // Align drain and source vertical column X
+    double colX = (match.drainPin.x + match.sourcePin.x) * 0.5;
+    if (std::abs(colX - c.x) < 16.0) {
+        colX = c.x + 22.0 * dirX;
+    }
+
+    // 1. Gate horizontal lead
+    auto sGateLead = std::make_unique<Stroke>();
+    sGateLead->applyStyleFrom(styleSource);
+    sGateLead->addPoint(Point(match.gatePin.x, c.y));
+    sGateLead->addPoint(Point(c.x, c.y));
+    results.push_back(std::move(sGateLead));
+
+    // 2. Vertical channel bar
+    auto sBar = std::make_unique<Stroke>();
+    sBar->applyStyleFrom(styleSource);
+    sBar->setWidth(sBar->getWidth() * 1.35);
+    sBar->addPoint(Point(c.x, c.y - halfH));
+    sBar->addPoint(Point(c.x, c.y + halfH));
+    results.push_back(std::move(sBar));
+
+    // 3. Drain L-leg: horizontal from (c.x, c.y - stubYOffset) to (colX, c.y - stubYOffset), then vertical to drainPin.y
+    double drainStubY = c.y - stubYOffset;
+    auto sDrain = std::make_unique<Stroke>();
+    sDrain->applyStyleFrom(styleSource);
+    sDrain->addPoint(Point(c.x, drainStubY));
+    sDrain->addPoint(Point(colX, drainStubY));
+    if (std::abs(match.drainPin.y - drainStubY) >= 3.0) {
+        sDrain->addPoint(Point(colX, match.drainPin.y));
+    }
+    results.push_back(std::move(sDrain));
+
+    // 4. Source L-leg: horizontal from (c.x, c.y + stubYOffset) to (colX, c.y + stubYOffset), then vertical to sourcePin.y
+    double sourceStubY = c.y + stubYOffset;
+    auto sSource = std::make_unique<Stroke>();
+    sSource->applyStyleFrom(styleSource);
+    sSource->addPoint(Point(c.x, sourceStubY));
+    sSource->addPoint(Point(colX, sourceStubY));
+    if (std::abs(match.sourcePin.y - sourceStubY) >= 3.0) {
+        sSource->addPoint(Point(colX, match.sourcePin.y));
+    }
+    results.push_back(std::move(sSource));
+
+    // 5. Arrowhead on Source horizontal stub
+    Point tip(colX, sourceStubY);
+    constexpr double ARROW_SZ = 7.0;
+    auto sArrow = std::make_unique<Stroke>();
+    sArrow->applyStyleFrom(styleSource);
+    sArrow->addPoint(Point(tip.x - dirX * ARROW_SZ, tip.y - ARROW_SZ * 0.55));
+    sArrow->addPoint(tip);
+    sArrow->addPoint(Point(tip.x - dirX * ARROW_SZ, tip.y + ARROW_SZ * 0.55));
+    results.push_back(std::move(sArrow));
+
+    return results;
+}
+
+auto CircuitSnapper::snapParallelCapacitor(const ParallelCapacitorMatch& match, const Stroke* styleSource)
+        -> std::vector<std::unique_ptr<Stroke>> {
+    std::vector<std::unique_ptr<Stroke>> results;
+
+    double halfLen = std::clamp(match.plateLength * 0.5, 8.0, 32.0);
+    double halfGap = std::clamp(match.plateGap * 0.5, 3.0, 10.0);
+    Point c = match.center;
+
+    if (match.isHorizontal) {
+        // Vertical parallel plates
+        auto p1 = std::make_unique<Stroke>();
+        p1->applyStyleFrom(styleSource);
+        p1->addPoint(Point(c.x - halfGap, c.y - halfLen));
+        p1->addPoint(Point(c.x - halfGap, c.y + halfLen));
+        results.push_back(std::move(p1));
+
+        auto p2 = std::make_unique<Stroke>();
+        p2->applyStyleFrom(styleSource);
+        p2->addPoint(Point(c.x + halfGap, c.y - halfLen));
+        p2->addPoint(Point(c.x + halfGap, c.y + halfLen));
+        results.push_back(std::move(p2));
+    } else {
+        // Horizontal parallel plates
+        auto p1 = std::make_unique<Stroke>();
+        p1->applyStyleFrom(styleSource);
+        p1->addPoint(Point(c.x - halfLen, c.y - halfGap));
+        p1->addPoint(Point(c.x + halfLen, c.y - halfGap));
+        results.push_back(std::move(p1));
+
+        auto p2 = std::make_unique<Stroke>();
+        p2->applyStyleFrom(styleSource);
+        p2->addPoint(Point(c.x - halfLen, c.y + halfGap));
+        p2->addPoint(Point(c.x + halfLen, c.y + halfGap));
+        results.push_back(std::move(p2));
     }
 
     return results;

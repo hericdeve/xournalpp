@@ -79,6 +79,13 @@ FloatingCustomToolbar::FloatingCustomToolbar(MainWindow* win, GtkOverlay* overla
                                  self->updateToolItemDragHandlers();
                              }), this);
 
+    // A drag must never outlive the press that started it
+    g_signal_connect(rootBox, "grab-broken-event", xoj::util::wrap_for_g_callback_v<onGrabBroken>, this);
+    g_signal_connect(this->toolbar, "grab-broken-event", xoj::util::wrap_for_g_callback_v<onGrabBroken>, this);
+    g_signal_connect_swapped(this->container.get(), "unmap", G_CALLBACK(+[](FloatingCustomToolbar* self) {
+                                 self->endDrag();
+                             }), this);
+
     gtk_widget_show_all(rootBox);
     setVisible(settings->isFloatingToolbarVisible());
 }
@@ -345,6 +352,11 @@ auto FloatingCustomToolbar::onDragButtonPress(GtkWidget* widget, GdkEventButton*
 
 auto FloatingCustomToolbar::onDragMotion(GtkWidget* widget, GdkEventMotion* event,
                                          FloatingCustomToolbar* self) -> gboolean {
+    if (self->isDragging && !(event->state & GDK_BUTTON1_MASK)) {
+        // The button was released without us seeing it (widget rebuilt/desensitised, release elsewhere...)
+        self->endDrag();
+        return FALSE;
+    }
     if (self->isDragging) {
         double deltaX = event->x_root - self->dragStartX;
         double deltaY = event->y_root - self->dragStartY;
@@ -389,26 +401,38 @@ auto FloatingCustomToolbar::onDragMotion(GtkWidget* widget, GdkEventMotion* even
 auto FloatingCustomToolbar::onDragButtonRelease(GtkWidget* widget, GdkEventButton* event,
                                                 FloatingCustomToolbar* self) -> gboolean {
     if (event->button == GDK_BUTTON_PRIMARY && self->isDragging) {
-        self->isDragging = false;
-
-        self->clampPosition();
-        self->mainWindow->getControl()->getSettings()->save();
-
-        GdkWindow* gdkWin = gtk_widget_get_window(self->container.get());
-        if (gdkWin) {
-            GdkDisplay* display = gdk_window_get_display(gdkWin);
-            GdkCursor* cursor = gdk_cursor_new_from_name(display, "grab");
-            gdk_window_set_cursor(gdkWin, cursor);
-            if (cursor) {
-                g_object_unref(cursor);
-            }
-        }
-        if (self->overlay) {
-            gtk_widget_queue_allocate(GTK_WIDGET(self->overlay.get()));
-        }
+        self->endDrag();
         return TRUE;
     }
     return FALSE;
+}
+
+auto FloatingCustomToolbar::onGrabBroken(GtkWidget*, GdkEventGrabBroken*, FloatingCustomToolbar* self) -> gboolean {
+    self->endDrag();
+    return FALSE;
+}
+
+void FloatingCustomToolbar::endDrag() {
+    if (!this->isDragging) {
+        return;
+    }
+    this->isDragging = false;
+
+    this->clampPosition();
+    this->mainWindow->getControl()->getSettings()->save();
+
+    GdkWindow* gdkWin = this->container ? gtk_widget_get_window(this->container.get()) : nullptr;
+    if (gdkWin) {
+        GdkDisplay* display = gdk_window_get_display(gdkWin);
+        GdkCursor* cursor = gdk_cursor_new_from_name(display, "grab");
+        gdk_window_set_cursor(gdkWin, cursor);
+        if (cursor) {
+            g_object_unref(cursor);
+        }
+    }
+    if (this->overlay) {
+        gtk_widget_queue_allocate(GTK_WIDGET(this->overlay.get()));
+    }
 }
 
 auto FloatingCustomToolbar::onDragLeave(GtkWidget* widget, GdkEventCrossing* event,

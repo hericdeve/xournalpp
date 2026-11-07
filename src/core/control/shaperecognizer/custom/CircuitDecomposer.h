@@ -29,7 +29,8 @@ public:
      * @param candidates All candidate strokes in the selection.
      * @return Set of strokes that belong to protected text blocks.
      */
-    static auto clusterTextBlocks(const std::vector<Stroke*>& candidates) -> std::set<Stroke*>;
+    static auto clusterTextBlocks(const std::vector<Stroke*>& candidates,
+                                  const std::set<Stroke*>& excludedStrokes = {}) -> std::set<Stroke*>;
 
     /**
      * Inspects a stroke to determine if it is a compound stroke (e.g. straight lead

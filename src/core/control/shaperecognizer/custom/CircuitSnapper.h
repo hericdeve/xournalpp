@@ -38,6 +38,12 @@ public:
     static auto snapBjtTransistor(const BjtTransistorMatch& match, const Stroke* styleSource)
             -> std::vector<std::unique_ptr<Stroke>>;
 
+    static auto snapMosfetTransistor(const MosfetTransistorMatch& match, const Stroke* styleSource)
+            -> std::vector<std::unique_ptr<Stroke>>;
+
+    static auto snapParallelCapacitor(const ParallelCapacitorMatch& match, const Stroke* styleSource)
+            -> std::vector<std::unique_ptr<Stroke>>;
+
     static auto snapAngle(double angle, double cardinalTolerance = 0.44, double diagonalTolerance = 0.14) -> double;
 };
 

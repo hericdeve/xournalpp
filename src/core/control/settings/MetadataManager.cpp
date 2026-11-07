@@ -182,7 +182,7 @@ auto MetadataManager::getForFile(fs::path const& file) -> std::optional<Metadata
         }
     }
 
-    for (size_t i = 20; i < files.size(); i++) {
+    for (size_t i = 200; i < files.size(); i++) {
         auto path = files[i].metadataFile;
         deleteMetadataFile(path);
     }

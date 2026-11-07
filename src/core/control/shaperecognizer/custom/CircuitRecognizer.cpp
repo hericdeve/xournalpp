@@ -259,6 +259,15 @@ auto CircuitRecognizer::recognize(const Stroke* stroke,
                 continue;
             }
 
+            // CRITICAL: Built-in two-terminal templates (resistor_ieee, resistor_iec, inductor, capacitor, diode, ground)
+            // require structural feature confirmation. Never let normalized point-cloud matching turn a wobbly wire,
+            // L-corner, or BJT leg into an inductor, resistor, or capacitor!
+            const std::string& tplId = tpl->getId();
+            if (tplId == "resistor_ieee" || tplId == "resistor_iec" || tplId == "inductor" ||
+                tplId == "capacitor" || tplId == "diode" || tplId == "ground") {
+                continue;
+            }
+
             // Sinuosity check for oscillating components (resistor, inductor)
             double effectiveSinuosity = feat.hasOscillatingBody ? std::max(strokeSinuosity, feat.bodySinuosity) : strokeSinuosity;
             if (tpl->getSinuosity() > 1.30 && effectiveSinuosity < 1.10 && maxPerpDev < 3.0) {

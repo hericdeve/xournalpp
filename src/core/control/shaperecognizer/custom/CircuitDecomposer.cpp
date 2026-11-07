@@ -9,29 +9,115 @@
 
 namespace xoj::circuit {
 
-auto CircuitDecomposer::clusterTextBlocks(const std::vector<Stroke*>& candidates) -> std::set<Stroke*> {
+auto CircuitDecomposer::clusterTextBlocks(const std::vector<Stroke*>& candidates,
+                                          const std::set<Stroke*>& excludedStrokes) -> std::set<Stroke*> {
     std::set<Stroke*> protectedStrokes;
     if (candidates.empty()) {
         return protectedStrokes;
     }
 
+    // Identify endpoints of large circuit strokes (wires/components with diag > 48px)
+    // so short strokes directly connected to circuit wires are never mistaken for text!
+    std::vector<Point> circuitEndpoints;
+    for (Stroke* s: candidates) {
+        if (!s || s->getPointCount() < 2 || excludedStrokes.count(s)) continue;
+        auto box = s->getBoundingBox();
+        double diag = std::hypot(box.width, box.height);
+        if (diag >= 48.0) {
+            const auto& pts = s->getPointVector();
+            circuitEndpoints.push_back(pts.front());
+            circuitEndpoints.push_back(pts.back());
+        }
+    }
+
+    auto touchesCircuitEndpoint = [&](const Stroke* s) -> bool {
+        if (circuitEndpoints.empty() || !s || s->getPointCount() < 2) return false;
+        const auto& pts = s->getPointVector();
+        for (const auto& cp: circuitEndpoints) {
+            if (pts.front().lineLengthTo(cp) <= 12.0 || pts.back().lineLengthTo(cp) <= 12.0) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     // Step 1: Gather candidate text/character strokes
     std::vector<Stroke*> charCandidates;
     for (Stroke* s: candidates) {
-        if (!s || s->getPointCount() < 2) continue;
+        if (!s || s->getPointCount() < 2 || excludedStrokes.count(s)) continue;
+
+        // Strokes attached to long circuit wires are part of the schematic (e.g. capacitor plates, ground stems, leads)
+        if (touchesCircuitEndpoint(s)) {
+            continue;
+        }
+
+        auto box = s->getBoundingBox();
+        double maxDim = std::max(box.width, box.height);
+        double minDim = std::min(box.width, box.height);
+        double diag = std::hypot(box.width, box.height);
+
+        // Isolated tiny dots/commas: only include if they are close to another small character candidate
+        if (diag < 6.0) {
+            bool nearOtherSmall = false;
+            for (Stroke* other: candidates) {
+                if (other == s || !other || excludedStrokes.count(other)) continue;
+                auto oBox = other->getBoundingBox();
+                double oMax = std::max(oBox.width, oBox.height);
+                if (oMax >= 6.0 && oMax <= 40.0) {
+                    double dx = std::max({0.0, box.x - (oBox.x + oBox.width), oBox.x - (box.x + box.width)});
+                    double dy = std::max({0.0, box.y - (oBox.y + oBox.height), oBox.y - (box.y + box.height)});
+                    if (std::hypot(dx, dy) <= 16.0) {
+                        nearOtherSmall = true;
+                        break;
+                    }
+                }
+            }
+            if (nearOtherSmall) {
+                charCandidates.push_back(s);
+            }
+            continue;
+        }
+
+        // Allow 2-point strokes ONLY if they represent compact vertical/slanted digits ('1', '/') of height <= 26px
+        // arranged horizontally next to another compact character (within 14px in X and overlapping in Y)
+        if (s->getPointCount() == 2) {
+            if (maxDim <= 26.0 && box.height >= box.width * 1.5) {
+                bool hasHorizontalCharNeighbor = false;
+                for (Stroke* other: candidates) {
+                    if (other == s || !other || excludedStrokes.count(other)) continue;
+                    auto oBox = other->getBoundingBox();
+                    double oMax = std::max(oBox.width, oBox.height);
+                    if (oMax <= 32.0 && !touchesCircuitEndpoint(other)) {
+                        double dx = std::max({0.0, box.x - (oBox.x + oBox.width), oBox.x - (box.x + box.width)});
+                        double dy = std::max({0.0, box.y - (oBox.y + oBox.height), oBox.y - (box.y + box.height)});
+                        // Must be side-by-side horizontally (not stacked vertically like ground bars!)
+                        if (dx <= 14.0 && dy <= 6.0 && std::abs((box.x + box.width * 0.5) - (oBox.x + oBox.width * 0.5)) >= 3.0) {
+                            hasHorizontalCharNeighbor = true;
+                            break;
+                        }
+                    }
+                }
+                if (hasHorizontalCharNeighbor) {
+                    charCandidates.push_back(s);
+                }
+            }
+            continue;
+        }
+
+        if (CircuitFeatureClassifier::isCleanGeometricStroke(s)) {
+            continue;
+        }
 
         if (CircuitFeatureClassifier::isHandwritingOrAnnotation(s)) {
             charCandidates.push_back(s);
             continue;
         }
 
-        auto box = s->getBoundingBox();
-        double maxDim = std::max(box.width, box.height);
-
-        // Characters, digits (like '1', '7', 'I', '-'), and annotations typically fit in a 45x45 box
-        if (maxDim <= 45.0) {
+        // Multi-point compact character strokes
+        if (maxDim <= 32.0 && minDim >= 3.0) {
             auto feat = CircuitFeatureClassifier::extractFeatures(s);
-            if (feat.chordLength <= 45.0) {
+            double maxPerp = std::max(feat.maxPerpPositive, feat.maxPerpNegative);
+            if (feat.chordLength <= 32.0 && maxPerp > std::max(2.5, feat.chordLength * 0.15)) {
                 charCandidates.push_back(s);
             }
         }
@@ -44,7 +130,7 @@ auto CircuitDecomposer::clusterTextBlocks(const std::vector<Stroke*>& candidates
     // Step 2: Build adjacency graph based on Euclidean bounding box distance
     const size_t n = charCandidates.size();
     std::vector<std::vector<size_t>> adj(n);
-    constexpr double TEXT_PROXIMITY = 22.0;
+    constexpr double TEXT_PROXIMITY = 20.0;
 
     for (size_t i = 0; i < n; ++i) {
         auto boxA = charCandidates[i]->getBoundingBox();
@@ -97,8 +183,7 @@ auto CircuitDecomposer::clusterTextBlocks(const std::vector<Stroke*>& candidates
         }
 
         if (component.size() >= 2) {
-            // Multi-character word or number cluster ("R1", "22K", "RE", "1,5", "RC", "2K", "34K"):
-            // Protect all strokes in this text cluster (including commas and decimal points)
+            // Multi-character word or number cluster ("R1", "22K", "RE", "1,5", "RC", "2K", "34K")
             for (size_t idx: component) {
                 protectedStrokes.insert(charCandidates[idx]);
             }
@@ -107,13 +192,12 @@ auto CircuitDecomposer::clusterTextBlocks(const std::vector<Stroke*>& candidates
             auto bbox = s->getBoundingBox();
             double diag = std::hypot(bbox.width, bbox.height);
 
-            // Single isolated stroke: protect if it is a character or cursive annotation
-            if (diag > 22.0) {
+            if (diag > 20.0) {
                 if (CircuitFeatureClassifier::isHandwritingOrAnnotation(s)) {
                     protectedStrokes.insert(s);
                 }
             } else {
-                // For tiny strokes (diag <= 22.0), only protect if it has cursive sinuosity.
+                // For tiny strokes (diag <= 20.0), only protect if it has cursive sinuosity.
                 // Simple dots or small loops are left available as candidate circuit node markers.
                 auto feat = CircuitFeatureClassifier::extractFeatures(s);
                 if (feat.sinuosity > 1.35) {
@@ -147,7 +231,6 @@ auto CircuitDecomposer::computeAverageVertexAngle(const Stroke* stroke) -> doubl
         return 180.0;
     }
 
-    // Step size for vertex angle computation (approx 4.0 - 5.0 px)
     const size_t k = std::clamp(static_cast<size_t>(pts.size() / 24), size_t(2), size_t(5));
 
     std::vector<double> angles;
@@ -163,7 +246,6 @@ auto CircuitDecomposer::computeAverageVertexAngle(const Stroke* stroke) -> doubl
         dot = std::clamp(dot, -1.0, 1.0);
         double angleDeg = std::acos(dot) * (180.0 / M_PI);
 
-        // A vertex represents a turn if angle is acute to moderate (< 140 deg)
         if (angleDeg < 140.0) {
             angles.push_back(angleDeg);
         }
@@ -173,7 +255,6 @@ auto CircuitDecomposer::computeAverageVertexAngle(const Stroke* stroke) -> doubl
         return 180.0;
     }
 
-    // Return the average of the sharpest 50% turns
     std::sort(angles.begin(), angles.end());
     size_t count = std::max(size_t(1), angles.size() / 2);
     double sum = 0.0;
@@ -190,47 +271,141 @@ auto CircuitDecomposer::decomposeCompoundStroke(const Stroke* stroke) -> std::ve
     }
 
     auto feat = CircuitFeatureClassifier::extractFeatures(stroke);
-    if (!feat.hasOscillatingBody || feat.alternatingExtremaCount < 2) {
-        return parts;
-    }
-
-    // Require genuine zig-zag teeth in the oscillating body
-    if (feat.bodySinuosity < 1.12) {
-        return parts;
-    }
-
     const auto& origPts = stroke->getPointVector();
     double totalArc = feat.arcLength;
-    if (totalArc < 30.0) {
+    if (totalArc < 35.0) {
         return parts;
     }
 
-    // Resample equidistant points to precisely match feature indices
     size_t sampleCount = std::clamp(static_cast<size_t>(feat.arcLength / 2.0), size_t(64), size_t(256));
     auto sampledPts = CircuitTemplate::resampleEquidistant(origPts, sampleCount);
-    if (sampledPts.size() < 16) {
+    if (sampledPts.size() < 20) {
+        return parts;
+    }
+
+    // Check if the stroke has a sharp L-corner separating a straight vertical/horizontal wire leg
+    // from a horizontal/vertical oscillating component (resistor or inductor)!
+    // Find point of maximum perpendicular distance from the start-to-end chord:
+    const Point& p0 = sampledPts.front();
+    const Point& p1 = sampledPts.back();
+    double chordLen = p0.lineLengthTo(p1);
+    if (chordLen >= 25.0) {
+        double maxDist = 0.0;
+        size_t cornerIdx = 0;
+        for (size_t i = 4; i + 4 < sampledPts.size(); ++i) {
+            const Point& pt = sampledPts[i];
+            double d = std::abs((p1.y - p0.y) * pt.x - (p1.x - p0.x) * pt.y + p1.x * p0.y - p1.y * p0.x) / chordLen;
+            if (d > maxDist) {
+                maxDist = d;
+                cornerIdx = i;
+            }
+        }
+
+        if (maxDist >= 18.0 && cornerIdx >= 6 && cornerIdx + 6 < sampledPts.size()) {
+            auto sSub1 = std::make_unique<Stroke>();
+            sSub1->applyStyleFrom(stroke);
+            std::vector<Point> pts1(sampledPts.begin(), sampledPts.begin() + cornerIdx + 1);
+            sSub1->setPointVector(std::move(pts1));
+
+            auto sSub2 = std::make_unique<Stroke>();
+            sSub2->applyStyleFrom(stroke);
+            std::vector<Point> pts2(sampledPts.begin() + cornerIdx, sampledPts.end());
+            sSub2->setPointVector(std::move(pts2));
+
+            auto c1 = CircuitFeatureClassifier::classify(sSub1.get());
+            auto c2 = CircuitFeatureClassifier::classify(sSub2.get());
+            bool sub1IsComp = (c1 == CircuitFeatureClass::ResistorIeee || c1 == CircuitFeatureClass::Inductor);
+            bool sub2IsComp = (c2 == CircuitFeatureClass::ResistorIeee || c2 == CircuitFeatureClass::Inductor);
+            bool sub1IsWire = (c1 == CircuitFeatureClass::StraightWire ||
+                               CircuitFeatureClassifier::extractFeatures(sSub1.get()).sinuosity <= 1.15);
+            bool sub2IsWire = (c2 == CircuitFeatureClass::StraightWire ||
+                               CircuitFeatureClassifier::extractFeatures(sSub2.get()).sinuosity <= 1.15);
+
+            if (sub1IsWire && sub2IsComp) {
+                parts.push_back({std::move(sSub1), false, true});
+                parts.push_back({std::move(sSub2), true, false});
+                return parts;
+            } else if (sub1IsComp && sub2IsWire) {
+                parts.push_back({std::move(sSub1), true, false});
+                parts.push_back({std::move(sSub2), false, true});
+                return parts;
+            } else if (!sub1IsWire && !sub2IsWire) {
+                // If cornerIdx landed inside a coil/zig-zag and split a component in half,
+                // walk outward toward the start or end to find the actual 90-degree wire corner!
+                for (size_t k = 6; k < cornerIdx; ++k) {
+                    auto candWire = std::make_unique<Stroke>();
+                    candWire->applyStyleFrom(stroke);
+                    candWire->setPointVector(std::vector<Point>(sampledPts.begin(), sampledPts.begin() + k + 1));
+                    auto wf = CircuitFeatureClassifier::extractFeatures(candWire.get());
+                    if (wf.sinuosity > 1.12 || wf.alternatingExtremaCount > 0) break;
+                    // Check if the direction turns by ~60-120 deg at k
+                    if (k + 6 < sampledPts.size()) {
+                        Point uVec(sampledPts[k].x - sampledPts[0].x, sampledPts[k].y - sampledPts[0].y);
+                        Point vVec(sampledPts.back().x - sampledPts[k].x, sampledPts.back().y - sampledPts[k].y);
+                        double lu = std::hypot(uVec.x, uVec.y), lv = std::hypot(vVec.x, vVec.y);
+                        if (lu >= 18.0 && lv >= 25.0 && std::abs(uVec.x * vVec.x + uVec.y * vVec.y) <= 0.45 * lu * lv) {
+                            auto candComp = std::make_unique<Stroke>();
+                            candComp->applyStyleFrom(stroke);
+                            candComp->setPointVector(std::vector<Point>(sampledPts.begin() + k, sampledPts.end()));
+                            auto cc = CircuitFeatureClassifier::classify(candComp.get());
+                            if (cc == CircuitFeatureClass::ResistorIeee || cc == CircuitFeatureClass::Inductor) {
+                                parts.push_back({std::move(candWire), false, true});
+                                parts.push_back({std::move(candComp), true, false});
+                                return parts;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Never decompose a stroke that already classifies as an Inductor into sub-parts,
+    // because looped/arched inductor coils can fool baseline extrema splitting into cutting off one coil!
+    if (CircuitFeatureClassifier::classify(stroke) == CircuitFeatureClass::Inductor) {
+        return parts;
+    }
+
+    if (!feat.hasOscillatingBody || feat.alternatingExtremaCount < 4) {
+        return parts;
+    }
+
+    // Require genuine zig-zag/coil teeth in the oscillating body
+    if (feat.bodySinuosity < 1.20) {
         return parts;
     }
 
     size_t bStartIdx = feat.extrema.front().index;
     size_t bEndIdx = feat.extrema.back().index;
 
-    // Safety bounds
     if (bStartIdx >= sampledPts.size() || bEndIdx >= sampledPts.size() || bStartIdx >= bEndIdx) {
         return parts;
     }
 
-    // Check leading straight wire lead
+    // Walk outward from the first and last peak/valley back to where the stroke meets the baseline (|v| <= 2px)
+    // so the entry/exit ramps of the resistor/inductor stay with the body instead of leaving a gap!
+    double cosA = std::cos(-feat.chordAngle);
+    double sinA = std::sin(-feat.chordAngle);
+    auto getPerpV = [&](const Point& p) {
+        double px = p.x - feat.chordStart.x;
+        double py = p.y - feat.chordStart.y;
+        return std::abs(sinA * px + cosA * py);
+    };
+
+    while (bStartIdx > 0 && getPerpV(sampledPts[bStartIdx]) > 2.0) {
+        bStartIdx--;
+    }
+    while (bEndIdx + 1 < sampledPts.size() && getPerpV(sampledPts[bEndIdx]) > 2.0) {
+        bEndIdx++;
+    }
+
     double lead1Dist = sampledPts.front().lineLengthTo(sampledPts[bStartIdx]);
-    // Check trailing straight wire lead
     double lead2Dist = sampledPts[bEndIdx].lineLengthTo(sampledPts.back());
 
-    // Only split if at least one lead has significant length (>= 12px)
     if (lead1Dist < 12.0 && lead2Dist < 12.0) {
         return parts;
     }
 
-    // Build Lead 1
     if (lead1Dist >= 10.0 && bStartIdx >= 3) {
         auto sLead1 = std::make_unique<Stroke>();
         sLead1->applyStyleFrom(stroke);
@@ -242,7 +417,6 @@ auto CircuitDecomposer::decomposeCompoundStroke(const Stroke* stroke) -> std::ve
         parts.push_back({std::move(sLead1), false, true});
     }
 
-    // Build Resistor Body
     {
         auto sBody = std::make_unique<Stroke>();
         sBody->applyStyleFrom(stroke);
@@ -254,7 +428,6 @@ auto CircuitDecomposer::decomposeCompoundStroke(const Stroke* stroke) -> std::ve
         parts.push_back({std::move(sBody), true, false});
     }
 
-    // Build Lead 2
     if (lead2Dist >= 10.0 && bEndIdx + 3 <= sampledPts.size()) {
         auto sLead2 = std::make_unique<Stroke>();
         sLead2->applyStyleFrom(stroke);
@@ -281,7 +454,6 @@ auto CircuitDecomposer::splitStrokeAtPoints(const Stroke* stroke,
 
     const auto& pts = stroke->getPointVector();
 
-    // Check if stroke is relatively straight wire rather than oscillating component
     auto feat = CircuitFeatureClassifier::extractFeatures(stroke);
     if (feat.sinuosity > 1.25 || feat.alternatingExtremaCount > 0) {
         return result; // Do not split components
@@ -294,7 +466,6 @@ auto CircuitDecomposer::splitStrokeAtPoints(const Stroke* stroke,
     };
     std::vector<SplitCandidate> candidates;
 
-    // Cumulative length array
     std::vector<double> cumLen(pts.size(), 0.0);
     for (size_t i = 1; i < pts.size(); ++i) {
         cumLen[i] = cumLen[i - 1] + pts[i - 1].lineLengthTo(pts[i]);
@@ -340,12 +511,10 @@ auto CircuitDecomposer::splitStrokeAtPoints(const Stroke* stroke,
         return result;
     }
 
-    // Sort candidates along the stroke
     std::sort(candidates.begin(), candidates.end(), [](const SplitCandidate& a, const SplitCandidate& b) {
         return a.distAlongStroke < b.distAlongStroke;
     });
 
-    // Remove duplicates that are too close to each other
     std::vector<SplitCandidate> uniqueSplits;
     for (const auto& c: candidates) {
         if (uniqueSplits.empty() || (c.distAlongStroke - uniqueSplits.back().distAlongStroke) >= minEndpointDist) {
@@ -353,27 +522,23 @@ auto CircuitDecomposer::splitStrokeAtPoints(const Stroke* stroke,
         }
     }
 
-    // Build sub-stroke segments
     size_t curPtIdx = 0;
     for (size_t sIdx = 0; sIdx <= uniqueSplits.size(); ++sIdx) {
         auto sub = std::make_unique<Stroke>();
         sub->applyStyleFrom(stroke);
 
         if (sIdx == 0) {
-            // From pts[0] up to uniqueSplits[0].proj
             for (size_t i = 0; i <= uniqueSplits[0].segIdx; ++i) {
                 sub->addPoint(pts[i]);
             }
             sub->addPoint(uniqueSplits[0].proj);
             curPtIdx = uniqueSplits[0].segIdx + 1;
         } else if (sIdx == uniqueSplits.size()) {
-            // From uniqueSplits.back().proj to pts.back()
             sub->addPoint(uniqueSplits.back().proj);
             for (size_t i = curPtIdx; i < pts.size(); ++i) {
                 sub->addPoint(pts[i]);
             }
         } else {
-            // From uniqueSplits[sIdx-1].proj to uniqueSplits[sIdx].proj
             sub->addPoint(uniqueSplits[sIdx - 1].proj);
             for (size_t i = curPtIdx; i <= uniqueSplits[sIdx].segIdx; ++i) {
                 sub->addPoint(pts[i]);

@@ -12,6 +12,7 @@
 #include "control/tools/EditSelection.h"          // for EditSelection
 #include "model/Element.h"                        // for Element, ELEMENT_TEXT
 #include "model/Text.h"                           // for Text
+#include "model/Stroke.h"
 #include "util/Util.h"                            // for DPI_NORMALIZATION_F...
 #include "util/gtk4_helper.h"                     // for gtk_widget_get_clipboard
 #include "util/safe_casts.h"                      // for as_unsigned
@@ -42,6 +43,8 @@ ClipboardHandler::ClipboardHandler(ClipboardListener* listener, GtkWidget* widge
 ClipboardHandler::~ClipboardHandler() { g_signal_handler_disconnect(this->clipboard, this->handlerId); }
 
 static GdkAtom atomXournal = gdk_atom_intern_static_string("application/xournal");
+static GdkAtom atomSvg1 = gdk_atom_intern_static_string("image/svg");
+static GdkAtom atomSvg2 = gdk_atom_intern_static_string("image/svg+xml");
 
 auto ClipboardHandler::paste() -> bool {
     /* Request targets again, since the owner-change signal is not emitted on MacOS and under X11 with no XFIXES
@@ -53,6 +56,11 @@ auto ClipboardHandler::paste() -> bool {
     if (this->containsXournal) {
         gtk_clipboard_request_contents(this->clipboard, atomXournal,
                                        reinterpret_cast<GtkClipboardReceivedFunc>(pasteClipboardContents), this);
+        return true;
+    }
+    if (this->containsSvg) {
+        gtk_clipboard_request_contents(this->clipboard, atomSvg2,
+                                       reinterpret_cast<GtkClipboardReceivedFunc>(pasteClipboardSvg), this);
         return true;
     }
     if (this->containsText) {
@@ -82,8 +90,6 @@ auto ElementCompareFunc(const Element* a, const Element* b) -> bool {
     return pa.y < pb.y || (pa.y == pb.y && pa.x < pb.x);
 }
 
-static GdkAtom atomSvg1 = gdk_atom_intern_static_string("image/svg");
-static GdkAtom atomSvg2 = gdk_atom_intern_static_string("image/svg+xml");
 
 // The contents of the clipboard
 class ClipboardContents {
@@ -106,7 +112,11 @@ public:
         GdkAtom target = gtk_selection_data_get_target(selection);
 
         if (target == gdk_atom_intern_static_string("UTF8_STRING")) {
-            gtk_selection_data_set_text(selection, contents->text.c_str(), -1);
+            if (contents->text.empty() && !contents->svg.empty()) {
+                gtk_selection_data_set_text(selection, contents->svg.c_str(), -1);
+            } else {
+                gtk_selection_data_set_text(selection, contents->text.c_str(), -1);
+            }
         } else if (target == gdk_atom_intern_static_string("image/png") ||
                    target == gdk_atom_intern_static_string("image/jpeg") ||
                    target == gdk_atom_intern_static_string("image/gif")) {
@@ -208,6 +218,51 @@ auto ClipboardHandler::copy() -> bool {
 
     cairo_surface_destroy(surfaceSVG);
     cairo_destroy(crSVG);
+    std::string strokeGroup = "<g id=\"xopp-strokes\" xmlns:xopp=\"http://xournalpp.org/xopp\">\n";
+    bool hasStrokes = false;
+    for (const Element* elem: this->selection->getElementsView()) {
+        const auto* stroke = dynamic_cast<const Stroke*>(elem);
+        if (!stroke) continue;
+        hasStrokes = true;
+        strokeGroup += "  <path d=\"";
+        const auto& points = stroke->getPointVector();
+        for (size_t i = 0; i < points.size(); ++i) {
+            double px = points[i].x - selection->getOriginalXOnView();
+            double py = points[i].y - selection->getOriginalYOnView();
+            if (i == 0) {
+                strokeGroup += "M " + std::to_string(px) + " " + std::to_string(py);
+            } else {
+                strokeGroup += " L " + std::to_string(px) + " " + std::to_string(py);
+            }
+        }
+        strokeGroup += "\" stroke=\"#" + Util::rgb_to_hex_string(stroke->getColor()) + "\"";
+        strokeGroup += " stroke-width=\"" + std::to_string(stroke->getWidth()) + "\"";
+        strokeGroup += " fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\"";
+        if (stroke->getToolType() == StrokeTool::HIGHLIGHTER) {
+            strokeGroup += " data-tool=\"highlighter\" stroke-opacity=\"0.5\"";
+        }
+        if (stroke->hasPressure()) {
+            strokeGroup += " xopp:widths=\"";
+            for (size_t i = 0; i < points.size(); ++i) {
+                if (i > 0) strokeGroup += " ";
+                double w = points[i].z;
+                if (w <= 0.0) {
+                    w = (i > 0 && points[i - 1].z > 0.0) ? points[i - 1].z : stroke->getWidth();
+                }
+                strokeGroup += std::to_string(w);
+            }
+            strokeGroup += "\"";
+        }
+        strokeGroup += "/>\n";
+    }
+    strokeGroup += "</g>\n";
+    if (hasStrokes) {
+        gchar* closing = strstr(svgString->str, "</svg>");
+        if (closing) {
+            gssize pos = closing - svgString->str;
+            g_string_insert(svgString, pos, strokeGroup.c_str());
+        }
+    }
 
     /////////////////////////////////////////////////////////////////
     // copy to clipboard
@@ -217,8 +272,8 @@ auto ClipboardHandler::copy() -> bool {
     GtkTargetEntry* targets = nullptr;
     int n_targets = 0;
 
-    // if we have text elements...
-    if (!text.empty()) {
+    // if we have text elements or strokes...
+    if (hasStrokes || !text.empty()) {
         gtk_target_list_add_text_targets(list, 0);
     }
     // we always copy an image to clipboard
@@ -289,9 +344,45 @@ void ClipboardHandler::pasteClipboardContents(GtkClipboard* clipboard, GtkSelect
 
 void ClipboardHandler::pasteClipboardText(GtkClipboard* clipboard, const gchar* text, ClipboardHandler* handler) {
     if (text) {
+        std::string_view str(text);
+        while (!str.empty() && g_ascii_isspace(static_cast<guchar>(str.front()))) {
+            str.remove_prefix(1);
+        }
+        if ((str.starts_with("<svg") || str.starts_with("<?xml")) && str.find("<path") != std::string_view::npos) {
+            handler->listener->clipboardPasteSvg(std::string(text));
+            return;
+        }
         handler->listener->clipboardPasteText(text);
     }
 }
+void ClipboardHandler::pasteClipboardSvg(GtkClipboard* clipboard, GtkSelectionData* selectionData,
+                                         ClipboardHandler* handler) {
+    const guchar* data = gtk_selection_data_get_data(selectionData);
+    gint length = gtk_selection_data_get_length(selectionData);
+    if (data && length > 0) {
+        std::string svg(reinterpret_cast<const char*>(data), as_unsigned(length));
+        handler->listener->clipboardPasteSvg(std::move(svg));
+    }
+}
+
+auto gtk_selection_data_targets_include_svg(GtkSelectionData* selection_data) -> gboolean {
+    GdkAtom* targets = nullptr;
+    gint n_targets = 0;
+    gboolean result = false;
+
+    if (gtk_selection_data_get_targets(selection_data, &targets, &n_targets)) {
+        for (int i = 0; i < n_targets; i++) {
+            if (targets[i] == atomSvg1 || targets[i] == atomSvg2) {
+                result = true;
+                break;
+            }
+        }
+        g_free(targets);
+    }
+
+    return result;
+}
+
 
 auto gtk_selection_data_targets_include_xournal(GtkSelectionData* selection_data) -> gboolean {
     GdkAtom* targets = nullptr;
@@ -316,7 +407,8 @@ void ClipboardHandler::receivedClipboardContents(GtkClipboard* clipboard, GtkSel
     handler->containsText = gtk_selection_data_targets_include_text(selectionData);
     handler->containsXournal = gtk_selection_data_targets_include_xournal(selectionData);
     handler->containsImage = gtk_selection_data_targets_include_image(selectionData, false);
+    handler->containsSvg = gtk_selection_data_targets_include_svg(selectionData);
 
     handler->listener->clipboardPasteEnabled(handler->containsText || handler->containsXournal ||
-                                             handler->containsImage);
+                                             handler->containsImage || handler->containsSvg);
 }

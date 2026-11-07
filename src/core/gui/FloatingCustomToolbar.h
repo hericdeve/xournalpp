@@ -49,6 +49,9 @@ private:
     static gboolean onDragMotion(GtkWidget* widget, GdkEventMotion* event, FloatingCustomToolbar* self);
     static gboolean onDragButtonRelease(GtkWidget* widget, GdkEventButton* event, FloatingCustomToolbar* self);
     static gboolean onDragLeave(GtkWidget* widget, GdkEventCrossing* event, FloatingCustomToolbar* self);
+    static gboolean onGrabBroken(GtkWidget* widget, GdkEventGrabBroken* event, FloatingCustomToolbar* self);
+    /// Finish (or cancel) a drag, e.g. when the button release was never delivered to us
+    void endDrag();
 
     static auto findLeafWidgetAt(GtkWidget* root, GtkWidget* widget, int rootX, int rootY) -> GtkWidget*;
     static auto isInteractiveControl(GtkWidget* leaf, GtkWidget* topContainer) -> bool;

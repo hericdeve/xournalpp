@@ -29,6 +29,7 @@ public:
     virtual void clipboardPasteText(std::string text) = 0;
     virtual void clipboardPasteImage(GdkPixbuf* img) = 0;
     virtual void clipboardPasteXournal(ObjectInputStream& in) = 0;
+    virtual void clipboardPasteSvg(std::string svg) = 0;
     virtual void deleteSelection() = 0;
 
     virtual ~ClipboardListener();
@@ -59,6 +60,8 @@ private:
     static void pasteClipboardImage(GtkClipboard* clipboard, GdkPixbuf* pixbuf, ClipboardHandler* handler);
 
     static void pasteClipboardText(GtkClipboard* clipboard, const gchar* text, ClipboardHandler* handler);
+    static void pasteClipboardSvg(GtkClipboard* clipboard, GtkSelectionData* selectionData,
+                                  ClipboardHandler* handler);
 
 private:
     ClipboardListener* listener = nullptr;
@@ -70,4 +73,5 @@ private:
     bool containsText = false;
     bool containsXournal = false;
     bool containsImage = false;
+    bool containsSvg = false;
 };

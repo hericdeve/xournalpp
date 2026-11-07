@@ -28,6 +28,7 @@ enum class CircuitFeatureClass {
     Arrow,
     Ground,
     TransistorBjt,
+    TransistorMosfet,
     StraightWire,
     CornerWire
 };
@@ -37,6 +38,7 @@ struct StrokeExtremum {
     double u = 0.0;    // coordinate along baseline chord [0, 1]
     double v = 0.0;    // perpendicular deviation
     bool isPositive = true; // true = peak (> 0), false = valley (< 0)
+    double vertexAngleDeg = 180.0; // local turning angle at this extremum
 };
 
 struct StrokeStructuralFeatures {
@@ -48,6 +50,15 @@ struct StrokeStructuralFeatures {
     double chordAngle = 0.0;
     Point chordStart{0.0, 0.0};
     Point chordEnd{0.0, 0.0};
+
+    // Noise & periodicity metrics
+    double tremorRms = 0.0;
+    double peakToPeakMedian = 0.0;
+    double amplitudeCv = 0.0;
+    double spacingCv = 0.0;
+    size_t selfIntersectionCount = 0;
+    double avgPeakAngleDeg = 180.0;
+    double avgValleyAngleDeg = 180.0;
 
     // Body subsegment details (where active oscillations occur)
     double bodyStartU = 0.0;
@@ -64,6 +75,12 @@ struct StrokeStructuralFeatures {
 
 class CircuitFeatureClassifier {
 public:
+    /**
+     * Determines if a stroke is already a clean, machine-generated geometric primitive
+     * (e.g., 2-point straight line, exact orthogonal corner, polygon, circle, or snapped symbol).
+     */
+    static auto isCleanGeometricStroke(const Stroke* stroke) -> bool;
+
     /**
      * Extracts structural features (baseline chord, perpendicular extrema, oscillation)
      * from a candidate stroke.
@@ -97,13 +114,24 @@ public:
      * Detects BJT transistors (base bar + slanted emitter/collector leads, optional arrowhead)
      * across a set of candidate strokes.
      */
-    static auto detectBjtTransistors(const std::vector<Stroke*>& candidates) -> std::vector<struct BjtTransistorMatch>;
+    static auto detectBjtTransistors(const std::vector<Stroke*>& candidates,
+                                     const std::set<Stroke*>& excludedStrokes = {})
+            -> std::vector<struct BjtTransistorMatch>;
+
+    /**
+     * Detects MOSFET transistors (gate bar/lead + vertical channel bar + drain/source legs + arrow)
+     * across a set of candidate strokes.
+     */
+    static auto detectMosfetTransistors(const std::vector<Stroke*>& candidates,
+                                        const std::set<Stroke*>& excludedStrokes = {})
+            -> std::vector<struct MosfetTransistorMatch>;
 
     /**
      * Detects parallel-plate capacitors (two roughly parallel straight strokes with an air gap)
      * across candidate strokes.
      */
-    static auto detectParallelCapacitors(const std::vector<Stroke*>& candidates)
+    static auto detectParallelCapacitors(const std::vector<Stroke*>& candidates,
+                                         const std::set<Stroke*>& excludedStrokes = {})
             -> std::vector<struct ParallelCapacitorMatch>;
 
     /**
@@ -139,17 +167,42 @@ struct ParallelCapacitorMatch {
     double plateLength = 0.0;
     double plateGap = 0.0;
     bool isHorizontal = true; // Connection axis is horizontal (plates vertical)
+    bool hasLeadA = false;
+    bool hasLeadB = false;
 };
 
 struct BjtTransistorMatch {
     Stroke* baseBar = nullptr;
     Stroke* emitter = nullptr;
     Stroke* collector = nullptr;
+    Stroke* baseLead = nullptr;
+    Stroke* arrowStroke = nullptr;
+    std::vector<Stroke*> extraConsumedStrokes;
     bool isPnp = false;
     Point basePin;
     Point collectorPin;
     Point emitterPin;
+    Point collectorKnee;
+    Point emitterKnee;
+    bool hasCollectorDogleg = false;
+    bool hasEmitterDogleg = false;
     Point baseCenter;
+    double baseBarHalfLen = 16.0;
+    bool isVertical = true;
+};
+
+struct MosfetTransistorMatch {
+    Stroke* channelBar = nullptr;
+    Stroke* gateStroke = nullptr;
+    Stroke* drainStroke = nullptr;
+    Stroke* sourceStroke = nullptr;
+    Stroke* arrowStroke = nullptr;
+    bool isPChannel = false;
+    Point gatePin;
+    Point drainPin;
+    Point sourcePin;
+    Point channelCenter;
+    double channelHalfLen = 18.0;
     bool isVertical = true;
 };
 
