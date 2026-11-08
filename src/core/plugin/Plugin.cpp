@@ -357,6 +357,28 @@ auto Plugin::callFunction(const std::string& fnc, ptrdiff_t mode) -> bool {
     return true;
 }
 
+void Plugin::callHook(const char* fnc, const std::string& arg) {
+    if (!enabled || !valid || !lua) {
+        return;
+    }
+    lua_State* L = lua.get();
+    lua_getglobal(L, fnc);
+    if (!lua_isfunction(L, -1)) {
+        lua_pop(L, 1);  // most plugins don't define lifecycle callbacks
+        return;
+    }
+    lua_pushstring(L, arg.c_str());
+    if (lua_pcall(L, 1, 0, 0)) {
+        const char* errMsg = lua_tostring(L, -1);
+        g_warning("Error in Plugin \"%s\", callback %s: \"%s\"", name.c_str(), fnc, errMsg);
+        if (!hookErrorShown) {
+            hookErrorShown = true;
+            XojMsgBox::showPluginMessage(name, errMsg, true);
+        }
+        lua_pop(L, 1);
+    }
+}
+
 auto Plugin::callFunction(const std::string& fnc, const char* s) -> bool {
     lua_getglobal(lua.get(), fnc.c_str());
 

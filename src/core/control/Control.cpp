@@ -1931,6 +1931,11 @@ void Control::fileLoaded(int scrollToPage) {
     win->getXournal()->forceUpdatePagenumbers();
     getCursor()->updateCursor();
     updatePageActions();
+
+    if (pluginController) {
+        pluginController->notifyDocumentEvent("onDocumentChanged",
+                                              std::string(char_cast(getDocumentRefPath().u8string().c_str())));
+    }
 }
 
 enum class MissingPdfDialogOptions : gint { USE_PROPOSED, SELECT_OTHER, REMOVE, CANCEL };
@@ -2153,6 +2158,13 @@ void Control::showColorChooserDialog() {
     popup.show(GTK_WINDOW(this->win->getWindow()));
 }
 
+auto Control::getDocumentRefPath() -> fs::path {
+    this->doc->lock_shared();
+    fs::path refPath = doc->getFilepath().empty() ? doc->getPdfFilepath() : doc->getFilepath();
+    this->doc->unlock_shared();
+    return refPath;
+}
+
 void Control::updateWindowTitle() {
     std::string title{};  ///< Actually a UTF-8 string
 
@@ -2253,6 +2265,11 @@ void Control::resetSavedStatus() {
     this->undoRedo->documentSaved();
     RecentManager::addRecentFileFilename(filepath);
     this->updateWindowTitle();
+
+    if (pluginController) {
+        pluginController->notifyDocumentEvent("onDocumentSaved",
+                                              std::string(char_cast(getDocumentRefPath().u8string().c_str())));
+    }
 }
 
 void Control::quit(bool allowCancel) {
@@ -2346,6 +2363,10 @@ void Control::closeDocument() {
     }
 
     this->undoRedoChanged();
+
+    if (pluginController) {
+        pluginController->notifyDocumentEvent("onDocumentClosed", "");
+    }
 }
 
 void Control::initButtonTool() {

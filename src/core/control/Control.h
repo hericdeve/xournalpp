@@ -389,6 +389,10 @@ protected:
 
     void fileLoaded(int scrollToPage = -1);
 
+    /// The path the window title shows: the document file, else its PDF background, else empty (untitled).
+    /// Also the argument of the plugin document lifecycle callbacks.
+    fs::path getDocumentRefPath();
+
     void eraserSizeChanged();
     void penSizeChanged();
     void highlighterSizeChanged();

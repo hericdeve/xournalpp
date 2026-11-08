@@ -199,6 +199,11 @@ public:
     auto callFunction(const std::string& fnc, ptrdiff_t mode = std::numeric_limits<ptrdiff_t>::max()) -> bool;
     auto callFunction(const std::string& fnc, const char* s) -> bool;
 
+    /// Call an optional document lifecycle callback (e.g. "onDocumentChanged") with one string argument.
+    /// Does nothing if the plugin is not enabled/loaded or does not define the function. Errors are logged;
+    /// only the first one per session is shown in a dialog, so a broken callback can't spam the user.
+    void callHook(const char* fnc, const std::string& arg);
+
 private:
     Control* control;                                      ///< The main controller
     std::unique_ptr<lua_State, LuaDeleter> lua{};          ///< Lua engine
@@ -218,6 +223,7 @@ private:
     bool defaultEnabled = false;  ///< The plugin is default enabled
     bool inInitUi = false;        ///< Flag to check if init ui is currently running
     bool valid = false;           ///< Flag if the plugin is valid / correct loaded
+    bool hookErrorShown = false;  ///< A lifecycle callback error was already shown in a dialog
 
     static constexpr auto G_ACTION_NAME_PREFIX = "plugins.action-";
 };

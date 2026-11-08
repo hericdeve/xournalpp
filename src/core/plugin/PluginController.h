@@ -50,7 +50,17 @@ public:
      */
     void showPluginManager() const;
 
+    /**
+     * Tell plugins about a document lifecycle event (fork-only API): calls the global Lua function
+     * `callback` ("onDocumentChanged", "onDocumentSaved" or "onDocumentClosed") with `path` in every
+     * enabled plugin that defines it. Nested events raised from inside a callback are ignored.
+     */
+    void notifyDocumentEvent(const char* callback, const std::string& path);
+
 private:
+    /// A lifecycle callback is running (guards against callbacks that change documents)
+    bool notifyingDocumentEvent = false;
+
     /**
      * The main controller
      */

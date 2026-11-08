@@ -5,6 +5,23 @@ import sys
 import os.path
 
 # def gather_functions(file_name:str):
+# Fork-only: document lifecycle callbacks plugins may define (see PluginController::notifyDocumentEvent)
+LIFECYCLE_CALLBACKS_DOC = """
+--- Document lifecycle callbacks (this fork only).
+--- A plugin may define any of these global functions; Xournal++ calls them if they exist:
+---
+---   function onDocumentChanged(path) end  -- a document was loaded or a new one created
+---   function onDocumentSaved(path) end    -- the document was saved (also after "Save As")
+---   function onDocumentClosed(path) end   -- the document was closed (path is always "")
+---
+--- `path` is what the window title shows: the .xopp file, else the PDF background, else ""
+--- for an untitled document. Opening a file in a window fires onDocumentClosed, then
+--- onDocumentChanged. The callbacks run on the UI thread on every switch: keep them fast,
+--- and never open or close documents from them (nested events are ignored).
+--- Errors are logged; only the first one per plugin and session is shown in a dialog.
+"""
+
+
 def gather_functions(file_name):
     '''
     Gathers the (lua) API functions defined in the given file
@@ -228,6 +245,7 @@ if __name__ == "__main__":
     with open(fn_out, 'w') as f_out:
         print("---@meta", file=f_out)
         print("app = {}", file=f_out)
+        print(LIFECYCLE_CALLBACKS_DOC, file=f_out)
 
         # Add functions
         funcs = dict(gather_functions(file_name))

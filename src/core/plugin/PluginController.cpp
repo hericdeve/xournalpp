@@ -180,6 +180,20 @@ auto PluginController::createMenuSections(GtkApplicationWindow* win)
 #endif
 }
 
+void PluginController::notifyDocumentEvent(const char* callback, const std::string& path) {
+#ifdef ENABLE_PLUGINS
+    if (notifyingDocumentEvent) {
+        g_warning("Plugin callback %s raised a nested document event; ignored", callback);
+        return;
+    }
+    notifyingDocumentEvent = true;
+    for (auto&& p: this->plugins) {
+        p->callHook(callback, path);
+    }
+    notifyingDocumentEvent = false;
+#endif
+}
+
 void PluginController::registerToolButtons(ToolMenuHandler* toolMenuHandler) {
 #ifdef ENABLE_PLUGINS
     for (auto&& p: this->plugins) {
