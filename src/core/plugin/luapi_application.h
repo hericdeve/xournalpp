@@ -495,6 +495,67 @@ static int applib_openDialog(lua_State* L) {
     return 0;
 }
 
+/**
+ * Open a dialog asking for one line of text (this fork only)
+ *
+ * @param message string shown above the text field (Pango markup allowed)
+ * @param default string initial text of the field
+ * @param cb string name of the callback function(text:string) called when the user confirms
+ *
+ * Example: app.openTextDialog("New name for <b>Physics</b>:", "Physics", "onRename")
+ * Pops up a dialog with a text field and Cancel/OK buttons; Enter confirms. On OK the function
+ * "onRename" is called with the entered text.
+ *
+ * The dialog is asynchronous: openTextDialog returns immediately. The callback is not called
+ * when the dialog is cancelled or closed.
+ */
+static int applib_openTextDialog(lua_State* L) {
+    const char* msg = luaL_checkstring(L, 1);
+    const char* defaultText = luaL_optstring(L, 2, "");
+    std::string cb = luaL_checkstring(L, 3);
+
+    Plugin* plugin = Plugin::getPluginFromLua(L);
+    auto title = std::string("Xournal++ Plugin «") + plugin->getName() + "»";
+
+    GtkWidget* dialog = gtk_dialog_new_with_buttons(
+            title.c_str(), plugin->getControl()->getGtkWindow(),
+            static_cast<GtkDialogFlags>(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT), _("_Cancel"),
+            GTK_RESPONSE_CANCEL, _("_OK"), GTK_RESPONSE_OK, nullptr);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_OK);
+
+    GtkWidget* box = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    gtk_container_set_border_width(GTK_CONTAINER(box), 12);
+    gtk_box_set_spacing(GTK_BOX(box), 8);
+    GtkWidget* label = gtk_label_new(nullptr);
+    gtk_label_set_markup(GTK_LABEL(label), msg);
+    gtk_label_set_line_wrap(GTK_LABEL(label), true);
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0);
+    GtkWidget* entry = gtk_entry_new();
+    gtk_entry_set_text(GTK_ENTRY(entry), defaultText);
+    gtk_entry_set_activates_default(GTK_ENTRY(entry), true);
+    gtk_container_add(GTK_CONTAINER(box), label);
+    gtk_container_add(GTK_CONTAINER(box), entry);
+
+    struct TextDialogData {
+        Plugin* plugin;
+        std::string callback;
+        GtkWidget* entry;
+    };
+    auto* data = new TextDialogData{plugin, std::move(cb), entry};
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](GtkDialog* dlg, int response, gpointer userData) {
+                         auto* d = static_cast<TextDialogData*>(userData);
+                         std::string text = gtk_entry_get_text(GTK_ENTRY(d->entry));  // copy before destroying
+                         gtk_widget_destroy(GTK_WIDGET(dlg));
+                         if (response == GTK_RESPONSE_OK && !d->callback.empty()) {
+                             d->plugin->callFunction(d->callback, text.c_str());
+                         }
+                         delete d;
+                     }),
+                     data);
+    gtk_widget_show_all(dialog);
+    return 0;
+}
+
 
 /**
  * Allow to register menupoints and toolbar buttons. This needs to be called from initUi
@@ -4223,6 +4284,7 @@ static int applib_setFont(lua_State* L) {
 static const luaL_Reg applib[] = {
         {"msgbox", applib_msgbox},  // Todo(gtk4) remove this deprecated function
         {"openDialog", applib_openDialog},
+        {"openTextDialog", applib_openTextDialog},
         {"getActionState", applib_getActionState},
         {"changeActionState", applib_changeActionState},
         {"activateAction", applib_activateAction},

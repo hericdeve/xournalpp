@@ -108,6 +108,20 @@ function app.msgbox() end
 --- Warning: the callback function is never called if the dialog is closed without pressing one of the custom buttons.
 function app.openDialog(message, options, cb, error) end
 
+--- Open a dialog asking for one line of text (this fork only)
+--- 
+--- @param message string shown above the text field (Pango markup allowed)
+--- @param default string initial text of the field
+--- @param cb string name of the callback function(text:string) called when the user confirms
+--- 
+--- Example: app.openTextDialog("New name for <b>Physics</b>:", "Physics", "onRename")
+--- Pops up a dialog with a text field and Cancel/OK buttons; Enter confirms. On OK the function
+--- "onRename" is called with the entered text.
+--- 
+--- The dialog is asynchronous: openTextDialog returns immediately. The callback is not called
+--- when the dialog is cancelled or closed.
+function app.openTextDialog(message, default, cb) end
+
 --- Allow to register menupoints and toolbar buttons. This needs to be called from initUi
 --- 
 --- @param opts {menu: string, callback: string, toolbarID: string, mode:integer, accelerator:string, parentPath:string}
