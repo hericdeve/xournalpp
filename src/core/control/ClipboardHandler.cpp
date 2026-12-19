@@ -235,7 +235,7 @@ auto ClipboardHandler::copy() -> bool {
                 strokeGroup += " L " + std::to_string(px) + " " + std::to_string(py);
             }
         }
-        strokeGroup += "\" stroke=\"#" + Util::rgb_to_hex_string(stroke->getColor()) + "\"";
+        strokeGroup += "\" stroke=\"" + Util::rgb_to_hex_string(stroke->getColor()) + "\"";
         strokeGroup += " stroke-width=\"" + std::to_string(stroke->getWidth()) + "\"";
         strokeGroup += " fill=\"none\" stroke-linecap=\"round\" stroke-linejoin=\"round\"";
         if (stroke->getToolType() == StrokeTool::HIGHLIGHTER) {
